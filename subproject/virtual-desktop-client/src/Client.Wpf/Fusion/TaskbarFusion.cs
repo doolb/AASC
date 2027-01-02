@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
 
@@ -19,24 +20,39 @@ internal sealed class TaskbarFusion
     private readonly Dictionary<string, TaskbarEntry> entries = new();
     private readonly HashSet<string> hidden = new();
     private Dictionary<string, Item> items = new();
-    private sealed record Item(string Title, ImageSource? Icon);
+    private sealed record Item(string? Group, string Title, ImageSource? Icon, OfficeCropRect? Bounds, OfficeCropRect? MainBounds, bool Minimized, bool Active);
     // 在途请求无法撤回。保存一份最新选择即可，避免旧目标在网络延迟后依次跳到前台。
-    private sealed class Selection(string target)
+    private sealed class Selection(string target, bool noMaximize)
     {
         internal string Target { get; } = target;
+        internal bool NoMaximize { get; } = noMaximize;
         internal bool Prepared, Waiting, Retried;
     }
 
     private const int SwitchSpacing = 120;
     private Selection? desired, sent;
-    private string? revision, listing, switching;
+    private string? revision, listing, switching, resizing, cropping;
+    private string? resizingTarget;
+    private string? suppressedEntryId;
+    private bool pendingForegroundSingle;
     private long nextList, listDeadline, switchDeadline, sendAfter;
     private long earliestList;
     private bool? queuedTaskbar, sentTaskbar;
     private const string TaskbarHint = "仅本次融合，影响远程桌面的所有人。移到屏幕边缘可呼出任务栏。";
     internal bool CanAutoHide { get; init; }
+    internal bool CanSingleWindow { get; init; }
+    internal string TitlePrefix { get; init; } = "[远程] ";
+    internal bool SingleWindowMode { get; set; }
     internal bool AutoHide { get; private set; }
+    internal int DesktopWidth { get; private set; }
+    internal int DesktopHeight { get; private set; }
     internal string TaskbarNotice { get; private set; } = TaskbarHint;
+
+    internal Action<string, string?, string, ImageSource?, OfficeCropRect?, OfficeCropRect?, int, int>? OnSingleWindowOpen { get; init; }
+    internal Action<string, string?, string, ImageSource?, OfficeCropRect?, OfficeCropRect?, int, int, bool>? OnSingleWindowUpdated { get; init; }
+    internal Action<string>? OnSingleWindowRemoved { get; init; }
+    internal Action<string>? OnSingleWindowMoveStart { get; init; }
+    internal Action<string, int>? OnSingleWindowCursor { get; init; }
 
     // 前台判断由拥有播放器的窗口提供。等待间隔和异步回执中不主动去激活本地窗口。
     internal Func<bool> PlayerInFront { private get; init; } = () => true;
@@ -74,9 +90,12 @@ internal sealed class TaskbarFusion
         if (!Running) return;
         Running = false;
         desired = sent = null;
-        revision = listing = switching = null;
+        revision = listing = switching = resizing = cropping = resizingTarget = suppressedEntryId = null;
+        DesktopWidth = DesktopHeight = 0;
         queuedTaskbar = sentTaskbar = null;
         AutoHide = false;
+        SingleWindowMode = false;
+        pendingForegroundSingle = false;
         TaskbarNotice = TaskbarHint;
         items.Clear();
         hidden.Clear();
@@ -171,12 +190,105 @@ internal sealed class TaskbarFusion
 
     private void Select(string target)
     {
-        if (!Running || !entries.ContainsKey(target) || desired?.Target == target) return;
-        // 不能等前一条回执再处理本机激活。入口马上会被最小化，此时才能把焦点交给播放器。
+        if (!Running || !entries.ContainsKey(target)) return;
+        bool singleMode = SingleWindowMode && CanSingleWindow;
+        if (singleMode && items.TryGetValue(target, out Item? item))
+            OnSingleWindowOpen?.Invoke(target, item.Group, item.Title, item.Icon, item.Bounds, item.MainBounds, DesktopWidth, DesktopHeight);
+        if (desired?.Target == target && desired.NoMaximize == singleMode) return;
+        // 不能等前一条回执再处理本机激活。入口马上会被最小化，此时才能把焦点交给现有客户端主窗口。
         // 选择对象代表一次用户意图，故意不按窗口 ID 判断准备结果，避免 A → B → A 时复用过期结果。
-        Selection next = new(target);
+        Selection next = new(target, singleMode);
         desired = next;
         _ = PrepareAsync(next);
+    }
+
+    internal void CancelPendingForegroundSingle() => pendingForegroundSingle = false;
+
+    /// <summary>
+    /// 勾选 RemoteApp 单窗口开关时立即定位远端当前前台窗口并切入小窗模式；
+    /// 若窗口清单尚未首次返回，则记录一次性等待并在首份清单到达后自动触发。
+    /// </summary>
+    internal bool SelectForegroundForSingleWindow()
+    {
+        if (!Running || !CanSingleWindow || !SingleWindowMode) return false;
+        string? pick = null;
+        foreach ((string id, Item item) in items)
+        {
+            if (item.Active && !item.Minimized && entries.ContainsKey(id)) { pick = id; break; }
+        }
+        if (pick == null)
+        {
+            foreach ((string id, Item item) in items)
+            {
+                if (item.Active && entries.ContainsKey(id)) { pick = id; break; }
+            }
+        }
+        if (pick == null)
+        {
+            foreach ((string id, Item item) in items)
+            {
+                if (!item.Minimized && item.Bounds is { Empty: false } && entries.ContainsKey(id)) { pick = id; break; }
+            }
+        }
+        if (pick == null)
+        {
+            foreach ((string id, Item item) in items)
+            {
+                if (!item.Minimized && entries.ContainsKey(id)) { pick = id; break; }
+            }
+        }
+        if (pick == null)
+        {
+            foreach (string id in items.Keys)
+            {
+                if (entries.ContainsKey(id)) { pick = id; break; }
+            }
+        }
+        if (pick != null)
+        {
+            pendingForegroundSingle = false;
+            Select(pick);
+            return true;
+        }
+        if (!HasList)
+        {
+            pendingForegroundSingle = true;
+            nextList = now();
+            Tick();
+        }
+        return false;
+    }
+
+    internal void SuppressActiveEntry(string? target)
+    {
+        if (suppressedEntryId == target) return;
+        if (suppressedEntryId != null && entries.TryGetValue(suppressedEntryId, out TaskbarEntry? prev))
+            prev.SetSuppressed(false);
+        suppressedEntryId = target;
+        if (target != null && entries.TryGetValue(target, out TaskbarEntry? current))
+            current.SetSuppressed(true);
+    }
+
+    internal void RestoreSingleWindow(string target)
+    {
+        if (!Running || !CanSingleWindow || !SingleWindowMode || !items.ContainsKey(target)) return;
+        string id = RequestId();
+        _ = SendAsync(id, new { type = "window.activate", id, target, noMaximize = true });
+    }
+
+    internal void ResizeSingleWindow(string target, int width, int height)
+    {
+        if (!Running || !CanSingleWindow || !SingleWindowMode || !items.ContainsKey(target)) return;
+        string id = resizing = RequestId();
+        resizingTarget = target;
+        _ = SendAsync(id, new { type = "window.resize", id, target, width, height });
+    }
+
+    internal void ClearCrop()
+    {
+        if (!Running || !CanSingleWindow) return;
+        string id = cropping = RequestId();
+        _ = SendAsync(id, new { type = "window.crop", id });
     }
 
     private async Task PrepareAsync(Selection next)
@@ -215,7 +327,7 @@ internal sealed class TaskbarFusion
         if (remaining > 0) await Task.Delay((int)Math.Min(remaining, SwitchSpacing));
         if (!Running || desired != next || sent != null) return;
         next.Waiting = false;
-        // 等待期间用户可能切到本地程序。这里只检查前台，绝不再次激活播放器。
+        // 等待期间用户可能切到本地程序。这里只检查主播放器前台，绝不再次抢夺焦点。
         if (!entries.ContainsKey(next.Target) || !PlayerInFront())
         {
             desired = null;
@@ -227,8 +339,11 @@ internal sealed class TaskbarFusion
         long time = now();
         sendAfter = time + SwitchSpacing;
         switchDeadline = time + 4000;
-        render("正在切换远程窗口…");
-        await SendAsync(id, new { type = "window.activate", id, target = next.Target });
+        render(next.NoMaximize ? "正在切换到单窗口视图…" : "正在切换远程窗口…");
+        object payload = next.NoMaximize
+            ? new { type = "window.activate", id, target = next.Target, noMaximize = true }
+            : new { type = "window.activate", id, target = next.Target };
+        await SendAsync(id, payload);
     }
 
     private void Forget(string target)
@@ -263,19 +378,23 @@ internal sealed class TaskbarFusion
             Forget(key);
             entries[key].Retire();
             entries.Remove(key);
+            OnSingleWindowRemoved?.Invoke(key);
         }
         foreach ((string id, Item item) in items)
         {
+            OnSingleWindowUpdated?.Invoke(id, item.Group, item.Title, item.Icon, item.Bounds, item.MainBounds, DesktopWidth, DesktopHeight, item.Minimized);
             if (hidden.Contains(id)) continue;
             if (entries.TryGetValue(id, out TaskbarEntry? entry))
             {
                 entry.Update(item.Title, item.Icon);
+                entry.SetSuppressed(id == suppressedEntryId);
                 continue;
             }
-            TaskbarEntry created = new(id, Select, Hide);
+            TaskbarEntry created = new(id, item.Group, Select, Hide, TitlePrefix);
             entries.Add(id, created);
             created.Update(item.Title, item.Icon);
-            created.Display();
+            if (id == suppressedEntryId) created.SetSuppressed(true);
+            else created.Display();
         }
         render("");
     }
@@ -297,10 +416,21 @@ internal sealed class TaskbarFusion
         return bitmap;
     }
 
+    private void UpdateDesktopSize(JsonElement message)
+    {
+        if (message.TryGetProperty("desktopWidth", out JsonElement dwEl) && dwEl.TryGetInt32(out int dw) && dw > 0 &&
+            message.TryGetProperty("desktopHeight", out JsonElement dhEl) && dhEl.TryGetInt32(out int dh) && dh > 0)
+        {
+            DesktopWidth = dw;
+            DesktopHeight = dh;
+        }
+    }
+
     private void ApplyList(JsonElement message)
     {
         string? version = Text(message, "windowRevision");
         if (!Identifier(version)) throw new InvalidDataException();
+        UpdateDesktopSize(message);
         if (!message.TryGetProperty("windows", out JsonElement array))
         {
             if (revision != version) throw new InvalidDataException();
@@ -316,11 +446,46 @@ internal sealed class TaskbarFusion
                 title.Any(ch => char.IsControl(ch) || ch is >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069'))
                 throw new InvalidDataException();
             items.TryGetValue(id, out Item? previous);
-            next.Add(id, new Item(title, ReadIcon(row, previous?.Icon)));
+            string? group = Text(row, "group");
+            if (group != null && (group.Length is < 8 or > 32 || !group.All(Uri.IsHexDigit))) group = null;
+            OfficeCropRect? bounds = ReadBounds(row);
+            OfficeCropRect? mainBounds = ReadMainBounds(row) ?? bounds;
+            bool minimized = row.TryGetProperty("minimized", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.True;
+            bool active = row.TryGetProperty("active", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.True;
+            next.Add(id, new Item(group ?? previous?.Group, title, ReadIcon(row, previous?.Icon), bounds, mainBounds, minimized, active));
         }
         revision = version;
         items = next;
         Reconcile();
+        if (pendingForegroundSingle && SingleWindowMode && CanSingleWindow)
+        {
+            pendingForegroundSingle = false;
+            SelectForegroundForSingleWindow();
+        }
+    }
+
+    private static OfficeCropRect? ReadBounds(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (!element.TryGetProperty("x", out JsonElement xEl) || !element.TryGetProperty("y", out JsonElement yEl) ||
+            !element.TryGetProperty("width", out JsonElement wEl) || !element.TryGetProperty("height", out JsonElement hEl))
+            return null;
+        if (!xEl.TryGetInt32(out int x) || !yEl.TryGetInt32(out int y) ||
+            !wEl.TryGetInt32(out int w) || !hEl.TryGetInt32(out int h) || w <= 0 || h <= 0)
+            return null;
+        return new OfficeCropRect(x, y, w, h);
+    }
+
+    private static OfficeCropRect? ReadMainBounds(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        if (!element.TryGetProperty("mainX", out JsonElement xEl) || !element.TryGetProperty("mainY", out JsonElement yEl) ||
+            !element.TryGetProperty("mainWidth", out JsonElement wEl) || !element.TryGetProperty("mainHeight", out JsonElement hEl))
+            return null;
+        if (!xEl.TryGetInt32(out int x) || !yEl.TryGetInt32(out int y) ||
+            !wEl.TryGetInt32(out int w) || !hEl.TryGetInt32(out int h) || w <= 0 || h <= 0)
+            return null;
+        return new OfficeCropRect(x, y, w, h);
     }
 
     private void Failed(string? error, bool list, string? reason = null)
@@ -391,9 +556,19 @@ internal sealed class TaskbarFusion
             return;
         }
         if (type != "window.activated") throw new InvalidDataException();
-        bool maximized = message.GetProperty("maximized").GetBoolean();
+        UpdateDesktopSize(message);
+        bool maximized = message.TryGetProperty("maximized", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.True;
+        if (message.TryGetProperty("windowBounds", out JsonElement boundsEl) &&
+            ReadBounds(boundsEl) is { } updatedBounds && items.TryGetValue(completed.Target, out Item? currentItem))
+        {
+            OfficeCropRect updatedMain = ReadMainBounds(boundsEl) ?? updatedBounds;
+            bool min = boundsEl.TryGetProperty("minimized", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.True;
+            Item refreshed = currentItem with { Bounds = updatedBounds, MainBounds = updatedMain, Minimized = min };
+            items[completed.Target] = refreshed;
+            OnSingleWindowUpdated?.Invoke(completed.Target, refreshed.Group, refreshed.Title, refreshed.Icon, refreshed.Bounds, refreshed.MainBounds, DesktopWidth, DesktopHeight, refreshed.Minimized);
+        }
         if (!PlayerInFront()) return;
-        render(maximized ? "已切换并最大化远程窗口" : "已切换，当前窗口保持原大小");
+        render(completed.NoMaximize ? "已切换到单窗口视图" : (maximized ? "已切换并最大化远程窗口" : "已切换，当前窗口保持原大小"));
         activated();
     }
 
@@ -401,10 +576,75 @@ internal sealed class TaskbarFusion
     internal static bool Route(TaskbarFusion? fusion, JsonElement message)
     {
         string? type = Text(message, "type");
-        if (type is not ("window.current" or "window.activated" or "window.released" or "operation.error")) return false;
+        if (type == "window.moveStart")
+        {
+            string? target = Text(message, "target");
+            if (fusion is { Running: true, SingleWindowMode: true, CanSingleWindow: true } && target != null)
+                fusion.OnSingleWindowMoveStart?.Invoke(target);
+            return true;
+        }
+        if (type == "window.cursor")
+        {
+            string? target = Text(message, "target");
+            int cursorId = message.TryGetProperty("cursor", out JsonElement cEl) && cEl.TryGetInt32(out int cid) ? cid : 0;
+            if (fusion is { Running: true, SingleWindowMode: true, CanSingleWindow: true } && target != null)
+                fusion.OnSingleWindowCursor?.Invoke(target, cursorId);
+            return true;
+        }
+        if (type == "window.updated")
+        {
+            string? target = Text(message, "target");
+            if (fusion is { Running: true, SingleWindowMode: true, CanSingleWindow: true } && target != null &&
+                fusion.items.TryGetValue(target, out Item? existing))
+            {
+                fusion.UpdateDesktopSize(message);
+                string? updatedTitle = Text(message, "data");
+                string title = !string.IsNullOrWhiteSpace(updatedTitle) && updatedTitle.Length <= 160 ? updatedTitle : existing.Title;
+                OfficeCropRect? bounds = existing.Bounds;
+                OfficeCropRect? mainBounds = existing.MainBounds;
+                bool min = existing.Minimized;
+                if (message.TryGetProperty("windowBounds", out JsonElement bEl))
+                {
+                    min = bEl.TryGetProperty("minimized", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.True;
+                    if (!min && ReadBounds(bEl) is { } nb)
+                    {
+                        bounds = nb;
+                        mainBounds = ReadMainBounds(bEl) ?? nb;
+                    }
+                }
+                Item refreshed = existing with { Title = title, Bounds = bounds, MainBounds = mainBounds, Minimized = min };
+                fusion.items[target] = refreshed;
+                if (fusion.entries.TryGetValue(target, out TaskbarEntry? entry)) entry.Update(title, refreshed.Icon);
+                fusion.OnSingleWindowUpdated?.Invoke(target, refreshed.Group, title, refreshed.Icon, bounds, mainBounds, fusion.DesktopWidth, fusion.DesktopHeight, min);
+            }
+            return true;
+        }
+        if (type is not ("window.current" or "window.activated" or "window.released" or "window.resized" or "window.cropped" or "operation.error")) return false;
         string? id = Text(message, "id");
         if (id == null || !id.StartsWith("wf-", StringComparison.Ordinal)) return false;
-        if (fusion?.Running != true || (id != fusion.listing && id != fusion.switching)) return true;
+        if (fusion?.Running != true) return true;
+        if (id == fusion.resizing)
+        {
+            string? target = fusion.resizingTarget;
+            fusion.resizing = fusion.resizingTarget = null;
+            if (type == "window.resized" && target != null &&
+                message.TryGetProperty("windowBounds", out JsonElement boundsEl) &&
+                ReadBounds(boundsEl) is { } bounds && fusion.items.TryGetValue(target, out Item? item))
+            {
+                fusion.UpdateDesktopSize(message);
+                OfficeCropRect mainBounds = ReadMainBounds(boundsEl) ?? bounds;
+                Item refreshed = item with { Bounds = bounds, MainBounds = mainBounds, Minimized = false };
+                fusion.items[target] = refreshed;
+                fusion.OnSingleWindowUpdated?.Invoke(target, refreshed.Group, refreshed.Title, refreshed.Icon, bounds, mainBounds, fusion.DesktopWidth, fusion.DesktopHeight, false);
+            }
+            return true;
+        }
+        if (id == fusion.cropping)
+        {
+            fusion.cropping = null;
+            return true;
+        }
+        if (id != fusion.listing && id != fusion.switching) return true;
         bool list = id == fusion.listing;
         try
         {

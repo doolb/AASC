@@ -7,7 +7,11 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Condition="Exists('../../artifacts/dex-keyboard/VD.DexKeyboard.dex')" Include="../../artifacts/dex-keyboard/VD.DexKeyboard.dex" LogicalName="VD.DexKeyboard.dex" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/Native/ScrcpyWire.cs" Link="ScrcpyWire.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/Native/NativeLink.cs" Link="NativeLink.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/OfficePeer.cs" Link="OfficePeer.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/ITunnelChannel.cs" Link="ITunnelChannel.cs" />
     <Compile Include="../../src/Media/DirectVideoPacket.cs" Link="DirectVideoPacket.cs" />
     <Compile Include="../../plugins/RemoteGamepad/OriginalNetwork.cs" Link="OriginalNetwork.cs" />
     <Compile Include="../../plugins/RemoteGamepad/ForwardTargetPolicy.cs" Link="ForwardTargetPolicy.cs" />

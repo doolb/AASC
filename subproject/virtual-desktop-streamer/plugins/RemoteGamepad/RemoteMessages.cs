@@ -28,10 +28,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="ink",EmitDefaultValue=false)] public int[]? Ink {get;set;}
         [DataMember(Name="turnTicket",EmitDefaultValue=false)] public string? TurnTicket {get;set;}
         [DataMember(Name="revision",EmitDefaultValue=false)] public string? Revision {get;set;}
-#if !VD_SERVER
         // 仅 window.list 使用。省略表示一次普通轮询，明确的 false 才表示本连接主动撤销。
         [DataMember(Name="taskbarAutoHide",EmitDefaultValue=false)] public bool? TaskbarAutoHide {get;set;}
-#endif
+        // 仅 window.activate 使用。为 true 时激活并置顶目标窗口但保持其原尺寸（单窗口独立显示模式）。
+        [DataMember(Name="noMaximize",EmitDefaultValue=false)] public bool NoMaximize {get;set;}
         [DataMember(Name="fileName")] public string? FileName {get;set;}
         [DataMember(Name="fileSize")] public long? FileSize {get;set;}
         [DataMember(Name="fileOffset")] public long? FileOffset {get;set;}
@@ -65,6 +65,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "enablePlugin",EmitDefaultValue=false)] public bool EnablePlugin { get; set; }
         [DataMember(Name = "enableForward",EmitDefaultValue=false)] public bool EnableForward { get; set; }
         [DataMember(Name = "forwardOnly",EmitDefaultValue=false)] public bool ForwardOnly { get; set; }
+        [DataMember(Name = "transport",EmitDefaultValue=false)] public string? Transport { get; set; }
+        [DataMember(Name = "turnTcp",EmitDefaultValue=false)] public bool TurnTcp { get; set; }
         [DataMember(Name = "capture", EmitDefaultValue = false)] public string? Capture { get; set; }
         [DataMember(Name = "quality")] public int Quality { get; set; }
         [DataMember(Name = "kind")] public string? Kind { get; set; }
@@ -94,23 +96,56 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     }
 
     [DataContract]
+    public sealed class RemoteX11DisplayItem
+    {
+        [DataMember(Name="display")] public string Display { get; set; } = "";
+        [DataMember(Name="width")] public int Width { get; set; }
+        [DataMember(Name="height")] public int Height { get; set; }
+        [DataMember(Name="monitors",EmitDefaultValue=false)] public int Monitors { get; set; }
+    }
+
+    [DataContract]
+    public sealed class RemoteScreenItem
+    {
+        [DataMember(Name="index")] public int Index { get; set; }
+        [DataMember(Name="width")] public int Width { get; set; }
+        [DataMember(Name="height")] public int Height { get; set; }
+        [DataMember(Name="primary",EmitDefaultValue=false)] public bool Primary { get; set; }
+        [DataMember(Name="name",EmitDefaultValue=false)] public string? Name { get; set; }
+    }
+
+    [DataContract]
     public sealed class RemoteReply
     {
 #if !VD_SERVER
         [DataMember(Name="lanAddress",EmitDefaultValue=false)] public string? LanAddress {get;set;}
         [DataMember(Name="lanPort",EmitDefaultValue=false)] public int LanPort {get;set;}
+#endif
+        [DataMember(Name="hostName",EmitDefaultValue=false)] public string? HostName {get;set;}
+        [DataMember(Name="x11Display",EmitDefaultValue=false)] public string? X11Display {get;set;}
+        [DataMember(Name="x11Displays",EmitDefaultValue=false)] public RemoteX11DisplayItem[]? X11Displays {get;set;}
+        [DataMember(Name="monitor",EmitDefaultValue=false)] public int? Monitor {get;set;}
+        [DataMember(Name="screens",EmitDefaultValue=false)] public RemoteScreenItem[]? Screens {get;set;}
+        [DataMember(Name="officeRfx",EmitDefaultValue=false)] public bool OfficeRfx {get;set;}
         [DataMember(Name="officeYuv",EmitDefaultValue=false)] public bool OfficeYuv {get;set;}
         [DataMember(Name="office",EmitDefaultValue=false)] public bool Office {get;set;}
         [DataMember(Name="windowSwitch",EmitDefaultValue=false)] public bool WindowSwitch {get;set;}
+        [DataMember(Name="windowSingle",EmitDefaultValue=false)] public bool WindowSingle {get;set;}
+        [DataMember(Name="windowMove",EmitDefaultValue=false)] public bool WindowMove {get;set;}
+        [DataMember(Name="target",EmitDefaultValue=false)] public string? Target {get;set;}
+        [DataMember(Name="cursor",EmitDefaultValue=false)] public int Cursor {get;set;}
+        [DataMember(Name="desktopWidth",EmitDefaultValue=false)] public int DesktopWidth {get;set;}
+        [DataMember(Name="desktopHeight",EmitDefaultValue=false)] public int DesktopHeight {get;set;}
         [DataMember(Name="taskbarAutoHide",EmitDefaultValue=false)] public bool TaskbarAutoHide {get;set;}
         [DataMember(Name="taskbarStatus",EmitDefaultValue=false)] public string? TaskbarStatus {get;set;}
         [DataMember(Name="windowRevision",EmitDefaultValue=false)] public string? WindowRevision {get;set;}
         [DataMember(Name="windows",EmitDefaultValue=false)] public RemoteWindowItem[]? Windows {get;set;}
+        [DataMember(Name="windowBounds",EmitDefaultValue=false)] public RemoteWindowBounds? WindowBounds {get;set;}
         [DataMember(Name="maximized",EmitDefaultValue=false)] public bool? Maximized {get;set;}
-#endif
         [DataMember(Name="workstationLock",EmitDefaultValue=false)] public bool WorkstationLock {get;set;}
         [DataMember(Name="endpointMute",EmitDefaultValue=false)] public bool EndpointMute {get;set;}
         [DataMember(Name="sessionDisplay",EmitDefaultValue=false)] public bool SessionDisplay {get;set;}
+        [DataMember(Name="displayResolution",EmitDefaultValue=false)] public bool DisplayResolution {get;set;}
         [DataMember(Name="displayTarget",EmitDefaultValue=false)] public string? DisplayTarget {get;set;}
         [DataMember(Name="displayBusy",EmitDefaultValue=false)] public bool DisplayBusy {get;set;}
         [DataMember(Name="annotations",EmitDefaultValue=false)] public bool Annotations {get;set;}
@@ -120,6 +155,8 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name="ink",EmitDefaultValue=false)] public int[]? Ink {get;set;}
         [DataMember(Name="tabletTouch",EmitDefaultValue=false)] public bool TabletTouch {get;set;}
         [DataMember(Name="tabletStream",EmitDefaultValue=false)] public string? TabletStream {get;set;}
+        [DataMember(Name="pen",EmitDefaultValue=false)] public bool Pen {get;set;}
+        [DataMember(Name="penBackend",EmitDefaultValue=false)] public string? PenBackend {get;set;}
         [DataMember(Name="mediaTurn",EmitDefaultValue=false)] public bool MediaTurn {get;set;}
         [DataMember(Name="mediaTurnTcp",EmitDefaultValue=false)] public bool MediaTurnTcp {get;set;}
         [DataMember(Name="shortcuts",EmitDefaultValue=false)] public bool Shortcuts {get;set;}
@@ -145,6 +182,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         [DataMember(Name = "originalTunnel", EmitDefaultValue=false)] public bool OriginalTunnel { get; set; }
         [DataMember(Name = "originalTunnelPlugin", EmitDefaultValue=false)] public bool OriginalTunnelPlugin { get; set; }
         [DataMember(Name = "originalTunnelForward", EmitDefaultValue=false)] public bool OriginalTunnelForward { get; set; }
+        [DataMember(Name = "originalTunnelQuic", EmitDefaultValue=false)] public bool OriginalTunnelQuic { get; set; }
         [DataMember(Name = "originalAccount", EmitDefaultValue=false)] public string? OriginalAccount { get; set; }
         [DataMember(Name = "originalGatewayRunning", EmitDefaultValue=false)] public bool OriginalGatewayRunning { get; set; }
         [DataMember(Name = "originalGatewayError", EmitDefaultValue=false)] public string? OriginalGatewayError { get; set; }

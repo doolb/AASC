@@ -15,6 +15,7 @@ internal sealed record PublicOfficeOptions(Uri Gateway, string GatewayFingerprin
 internal partial class PluginSessionClient
 {
     internal OfficePath? OfficeRoute => (socket as OfficeClientSocket)?.PathInfo;
+    internal bool OfficeExtendedGateway => (socket as OfficeClientSocket)?.ExtendedGateway ?? true;
 
     internal async Task ConnectPublicOfficeAsync(PublicOfficeOptions options, CancellationToken cancel)
     {
@@ -111,6 +112,7 @@ internal static class PublicOfficeConnection
             JsonElement welcome = await ExpectAsync(signal, "gateway.challenge", deadline).ConfigureAwait(false);
             if (!welcome.TryGetProperty("officeVersion", out var version) || version.GetInt32() != 1)
                 throw new NotSupportedException("该电脑需要更新 Windows 公网办公网关");
+            bool extendedGateway = welcome.TryGetProperty("officeExtended", out var extEl) && extEl.ValueKind == JsonValueKind.True;
             string grant = await RelayDirectoryClient.GrantAsync(relay, pin, cert, host, Challenge(welcome), deadline).ConfigureAwait(false);
             await SignalAsync(signal, new { type = "gateway.authenticate", token = grant, office = mode }, deadline).ConfigureAwait(false);
             JsonElement request = await ExpectAsync(signal, "office.challenge", deadline).ConfigureAwait(false);
@@ -127,7 +129,7 @@ internal static class PublicOfficeConnection
             string stun = string.IsNullOrWhiteSpace(options.StunServer) ? $"stun:{relay.Host}:{relay.Port}" : options.StunServer;
             await peer.NegotiateAsync(signal, false, stun, turn, deadline).ConfigureAwait(false);
             deadline.ThrowIfCancellationRequested();
-            return new OfficeClientSocket(peer, signal, http, route);
+            return new OfficeClientSocket(peer, signal, http, route, extendedGateway);
         }
         catch
         {

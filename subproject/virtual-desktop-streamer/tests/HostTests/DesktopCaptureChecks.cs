@@ -147,6 +147,14 @@ internal static class DesktopCaptureChecks
             await Task.WhenAll(read, dispose).WaitAsync(TimeSpan.FromSeconds(3));
             check(waits && blocking.Disposals == 1, "DXGI 停用等待在途采集结束后才释放会话");
         }
+
+        // 验证非主屏归一化坐标映射至 Windows 虚拟桌面坐标（含右侧副屏与负坐标左侧副屏）。
+        bool mappedRight = DirectScreenCapture.MapRectToVirtualDesktop(1920, 0, 1920, 1080, 0, 0, 3840, 1080, 0.5f, 0.5f, out float rx, out float ry);
+        check(mappedRight && Math.Abs(rx - 0.75f) < 0.002f && Math.Abs(ry - 0.5f) < 0.002f, "右侧副屏中心映射到虚拟桌面 0.75, 0.5");
+        bool mappedLeft = DirectScreenCapture.MapRectToVirtualDesktop(-1920, 0, 1920, 1080, -1920, 0, 3840, 1080, 0.0f, 1.0f, out float lx, out float ly);
+        check(mappedLeft && Math.Abs(lx - 0.0f) < 0.001f && Math.Abs(ly - 1.0f) < 0.001f, "负坐标左侧副屏左下角映射到虚拟桌面 0, 1");
+        bool mappedBad = DirectScreenCapture.MapRectToVirtualDesktop(0, 0, 0, 1080, 0, 0, 1920, 1080, 0.5f, 0.5f, out _, out _);
+        check(!mappedBad, "无效显示器宽度拒绝虚拟桌面坐标映射");
     }
 
     private sealed class Source : IDesktopFrameSource

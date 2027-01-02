@@ -25,6 +25,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         bool SetAutoHide(TaskbarState expected, bool enabled);
     }
 
+#if !VD_SERVER
     /// <summary>
     /// 交给 Explorer 管理工作区和边缘唤出。每次只改自动隐藏位，不隐藏窗口、不改注册表。
     /// 恢复可以发生在锁屏后，但线程必须仍属于原来的 Default 桌面，且任务栏身份必须一致。
@@ -103,4 +104,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return after.SameBar(current) && after.Hidden==enabled;
         }
     }
+#endif
 }

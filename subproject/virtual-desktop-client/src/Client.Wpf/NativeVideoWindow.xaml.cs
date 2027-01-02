@@ -73,13 +73,19 @@ public partial class NativeVideoWindow : Window
         InitializeComponent();Address.Text=address;Port.Text=port.ToString();Token.Password=token;credential=token;
         this.automatic=automatic;this.probeReport=probeReport;
         VideoContainer.Child=video;video.InputMessage=HandleInput;video.TextInput=text=>SendTextInput(text);
-        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();InitializeSessionHandle();InitializeDeviceList();InitializeFiles();InitializeSessionDisplay();InitializeSessionSecurity();InitializeShortcuts();InitializePortForward();
+        if(!automatic&&token.Length==0)LoadDevice();BuildInputTools();InitializeWindowsTools();InitializeVideoOptions();InitializeEnhancement();InitializeSessionHandle();InitializeNativeManualPanel();InitializeDeviceList();InitializeFiles();InitializeSessionDisplay();InitializeSessionSecurity();InitializeShortcuts();InitializePortForward();
         if(directAccount!=null){ConnectionMode.SelectedIndex=1;Account.Text=directAccount;}
         UpdateConnectionMode();
         SizeChanged+=(_,_)=>LayoutWorkspace();
         RenderPage();
-        Activated+=(_,_)=>{SyncLocalClipboardToHost();_=SyncLocalClipboardFilesToHostAsync(manual:false);};
-        Deactivated+=(_,_)=>{ReleaseInput();_=PullRemoteClipboardFilesAsync(manual:false);};
+        Activated+=(_,_)=>{
+            SyncLocalClipboardToHost();_=SyncLocalClipboardFilesToHostAsync(manual:false);
+            if(nativeSession!=null&&pages.Current==ClientPage.Workspace){nativeSession.Focus(true);PollNativeClipboard(nativeSession);}
+        };
+        Deactivated+=(_,_)=>{
+            ReleaseInput();_=PullRemoteClipboardFilesAsync(manual:false);
+            if(nativeSession!=null){nativeSession.Focus(false);ClearNativeIme();ReleaseNativeCapture();}
+        };
         SourceInitialized+=(_,_)=>{
             windowSource=PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
             if(windowSource!=null){
@@ -96,7 +102,7 @@ public partial class NativeVideoWindow : Window
         Closing+=async(_,e)=>{
             if(closed)return;e.Cancel=true;if(closing)return;closing=true;StopLocalCheck();updateCancel?.Cancel();poll.Stop();CancelPublicJoinPolling();wakeWait?.Cancel();
             if(clipboardListenerAdded&&windowSource!=null){clipboardListenerAdded=false;RemoveClipboardFormatListener(windowSource.Handle);windowSource.RemoveHook(WindowClipboardHook);}
-            try { await StopForwardOnlyTunnelAsync(); await DisconnectAsync(); }
+            try { await DisconnectNativeAsync(); DisposeNativeManualResources(); await StopForwardOnlyTunnelAsync(); await DisconnectAsync(); }
             catch(Exception error) { WriteProbe(false,error.ToString()); }
             // 清理可能同步完成；必须等 Closing 事件退栈后再发起真正关闭。
             closed=true;_ = Dispatcher.BeginInvoke(new Action(Close),DispatcherPriority.Background);
@@ -107,7 +113,7 @@ public partial class NativeVideoWindow : Window
     private async Task ConnectAsync(TunnelReconnect? handoff=null,DeviceRow? card=null,bool localOffice=false,
         string? publicProgress=null)
     {
-        if(connecting||disconnecting||session!=null||closing||checkingLocal)return;
+        if(connecting||disconnecting||session!=null||nativeSession!=null||closing||checkingLocal)return;
         // 发起连接前快照模式、地址、端口和凭据并立即锁定表单，防止握手期间切换模式把账号发往错误宿主。
         // 公网卡片和路径切换已经有独立的目标快照。不能读取或覆盖设备页尚未提交的表单。
         bool officeMode=pendingPublicOffice!=null;
@@ -146,7 +152,7 @@ public partial class NativeVideoWindow : Window
                 var previous=video;
                 video=new D3D11VideoHost
                 {
-                    InputMessage=previous.InputMessage,TextInput=previous.TextInput,ZoomGesture=previous.ZoomGesture
+                    InputMessage=previous.InputMessage,TextInput=previous.TextInput,ZoomGesture=previous.ZoomGesture,WintabMessage=previous.WintabMessage
                 };
                 VideoContainer.Child=video;
                 previous.Dispose();
@@ -245,7 +251,7 @@ public partial class NativeVideoWindow : Window
         publicSnapshotSupported=false;auxPluginReady=false;textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();BindSessionPortForward(null);clipboardEpoch++;clipboardImages.Reset();lastSyncedClipboardText=lastSyncedClipboardImageHash=pendingClipboardPullId=null;lastWrittenLocalClipboardSeq=0;ClearTextInputBox();UpdateTextClipboardControls();
         generation++;
         finalStatus=securityClient?.FinalNotice??finalStatus;securityClient?.Bind(default);
-        displayClient?.Bind(false);annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";
+        displayClient?.Bind(false);BindDisplayResolution();annotations?.Bind(false);var current=session;session=null;BindFiles(null);quick.Reset(false);ControllerStatus.Text=AssistanceStatus.Text="";
         var aux=auxPlugin;auxPlugin=null;if(aux!=null)try{await aux.DisposeAsync();}catch(Exception){}
         await StopPlaybackAsync();
         if(current!=null)await current.DisposeAsync();
@@ -268,7 +274,7 @@ public partial class NativeVideoWindow : Window
     }
     private void ReleaseInput()
     {
-        CloseTablet();ResetPointer();ResetPeripherals();mappingPanel?.Release();keyboardSources?.Clear();mouseSources?.Clear();overrideLeft=false;
+        ClosePen();CloseTablet();ResetPointer();ResetPeripherals();mappingPanel?.Release();keyboardSources?.Clear();mouseSources?.Clear();overrideLeft=false;
         relativePoint=null;
         virtualLt=virtualRt=0;held.Clear();virtualButtons=virtualLx=virtualLy=virtualRx=virtualRy=0;Array.Clear(sentButtons);left=right=middle=x1=x2=padConnected=false;previousPad=uint.MaxValue;rumbleUntil=0;GamepadInput.Vibrate(0,0);
         Send(new{type="input.release"});
@@ -286,6 +292,7 @@ public partial class NativeVideoWindow : Window
         if(rumbleUntil>0&&Environment.TickCount64>=rumbleUntil){GamepadInput.Vibrate(0,0);rumbleUntil=0;}
         TickPortForwardMetrics();
         TickFusion();
+        TickNativeWorkspace();
         if(session==null||!sessionReady)return;
         PollPeripherals();
         DeviceConnection.Text=$"手柄 {(padConnected?"已连接":"未检测到")} · 声音 {(soundOutput!=null?"播放中":"静音")} · 键鼠 {(StillPanel.Visibility==Visibility.Visible?"已暂停":inputEnabled?"已开启":"已关闭")}";
@@ -311,7 +318,12 @@ public partial class NativeVideoWindow : Window
             return;
         }
         CheckEnhancementLayout();
-        if(SmallWindow)UpdateSmallAspect(playback.Width,playback.Height);
+        if(SmallWindow&&!SingleWindowSmallActive)
+        {
+            int sw=playback.RotationDegrees is 90 or 270?playback.Height:playback.Width;
+            int sh=playback.RotationDegrees is 90 or 270?playback.Width:playback.Height;
+            UpdateSmallAspect(sw,sh);
+        }
         long now=Environment.TickCount64,frames=Interlocked.Read(ref playback.Frames),bytes=playback.IsOffice?playback.OfficeBytes:session.BytesReceived;
         if(probeReport!=null&&!probeFrameGenerationStarted&&frames>=30&&Environment.GetEnvironmentVariable("VD_PROBE_FRAMEGEN")=="1")
         {

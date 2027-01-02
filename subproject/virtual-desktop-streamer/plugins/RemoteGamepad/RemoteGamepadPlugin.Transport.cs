@@ -125,6 +125,60 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             (host as IHostPlatformVideoServices)?.PlatformVideoAvailable == true ||
 #endif
             (host as IHostDesktopVideoServices)?.DesktopVideoAvailable==true || NativeVideoAvailable;
+        private static bool IsPenAvailable(IHostMediaSession session)
+        {
+#if !LEGACY_PLUGIN_SDK
+            return session is IHostPenSession pen && pen.PenAvailable;
+#else
+            return false;
+#endif
+        }
+
+        private static string? ReadPenBackend(IHostMediaSession session)
+        {
+#if !LEGACY_PLUGIN_SDK
+            return session is IHostPenSession pen && pen.PenAvailable ? pen.PenBackend : null;
+#else
+            return null;
+#endif
+        }
+
+        private string? HandlePen(IHostMediaSession session, RemoteAccess access, AssistedPeer participant, RemoteRequest request)
+        {
+#if !LEGACY_PLUGIN_SDK
+            if (!(session is IHostPenSession pen)) return "pen_unavailable";
+            if (!access.Has("input") || access.Expired || participant.Closing || (access.Assisted && !assistance.Authorizes(participant)))
+                return "access_denied";
+            if (request.BinaryData == null || !PenWire.TryDecode(request.BinaryData, 0, request.BinaryData.Length, out PenWire.Packet packet))
+            {
+                try { pen.CancelPen(); } catch (Exception) { }
+                return "invalid_pen_frame";
+            }
+            try
+            {
+                pen.SendPen(new HostPenFrame
+                {
+                    Sequence = packet.Sequence,
+                    X = packet.X,
+                    Y = packet.Y,
+                    Pressure = packet.Pressure,
+                    TiltX = packet.TiltX,
+                    TiltY = packet.TiltY,
+                    Twist = packet.Twist,
+                    Distance = packet.Distance,
+                    Flags = packet.Flags
+                });
+                return null;
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
+            {
+                return error.Message;
+            }
+#else
+            return "pen_unavailable";
+#endif
+        }
+
         private string? HandleTablet(IHostMediaSession session,IMediaSource? source,string? stream,
             RemoteAccess access,AssistedPeer participant,RemoteRequest request)
         {
@@ -156,13 +210,48 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         }
         private static async Task PumpAudioAsync(WebSocket socket, SemaphoreSlim send, IHostMediaSession session, CancellationTokenSource cancel, int protocol, CancellationToken lifetime)
         {
+            // 复用带类型前缀的发送缓冲和单个链接超时源，消除每包分配与频繁创建 CancellationTokenSource；
+            // 同时无额外等待地合并队列中已积压的连续 PCM 帧，减少高频小包 WebSocket 写入。
+            byte[] sendBuffer = new byte[8193];
+            int prefix = protocol == 2 ? 1 : 0;
+            if (prefix == 1) sendBuffer[0] = 1;
+            using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             try
             {
                 while (!cancel.IsCancellationRequested)
                 {
                     byte[]? frame = session.ReadAudio(200);
                     if (frame == null) continue;
-                    await BinaryAsync(socket,send,frame,1,protocol,cancel.Token,lifetime).ConfigureAwait(false);
+                    int total = frame.Length;
+                    if (prefix + total > sendBuffer.Length)
+                    {
+                        sendBuffer = new byte[Math.Max(prefix + total, sendBuffer.Length * 2)];
+                        if (prefix == 1) sendBuffer[0] = 1;
+                    }
+                    Buffer.BlockCopy(frame, 0, sendBuffer, prefix, total);
+                    while (total < 7680 && !cancel.IsCancellationRequested)
+                    {
+                        byte[]? next = session.ReadAudio(0);
+                        if (next == null) break;
+                        if (prefix + total + next.Length > sendBuffer.Length)
+                        {
+                            byte[] grown = new byte[Math.Max(prefix + total + next.Length, sendBuffer.Length * 2)];
+                            Buffer.BlockCopy(sendBuffer, 0, grown, 0, prefix + total);
+                            sendBuffer = grown;
+                        }
+                        Buffer.BlockCopy(next, 0, sendBuffer, prefix + total, next.Length);
+                        total += next.Length;
+                    }
+                    await send.WaitAsync(cancel.Token).ConfigureAwait(false);
+                    try
+                    {
+                        cancel.Token.ThrowIfCancellationRequested();
+                        sendTimeout.CancelAfter(2000);
+                        await socket.SendAsync(new ArraySegment<byte>(sendBuffer, 0, prefix + total),
+                            WebSocketMessageType.Binary, true, sendTimeout.Token).ConfigureAwait(false);
+                        sendTimeout.CancelAfter(Timeout.Infinite);
+                    }
+                    finally { send.Release(); }
                 }
             }
             catch (Exception) when (cancel.IsCancellationRequested) { }
@@ -253,10 +342,25 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             if (firstType == WebSocketMessageType.Binary)
             {
                 byte[] raw = message.ToArray();
-                if (raw.Length < 1 || raw[0] != 4) throw new InvalidDataException("不支持的二进制消息类型");
-                byte[] payload = new byte[raw.Length - 1];
-                Buffer.BlockCopy(raw, 1, payload, 0, payload.Length);
-                return new RemoteRequest { Type = "clipboard.image.binary", BinaryData = payload };
+                if (raw.Length < 1) throw new InvalidDataException("不支持的二进制消息类型");
+                switch (raw[0])
+                {
+                    case 4:
+                    {
+                        byte[] payload = new byte[raw.Length - 1];
+                        Buffer.BlockCopy(raw, 1, payload, 0, payload.Length);
+                        return new RemoteRequest { Type = "clipboard.image.binary", BinaryData = payload };
+                    }
+                    case PenWire.Kind:
+                    {
+                        if (raw.Length != 1 + PenWire.PayloadLength) throw new InvalidDataException("invalid_pen_frame");
+                        byte[] payload = new byte[PenWire.PayloadLength];
+                        Buffer.BlockCopy(raw, 1, payload, 0, PenWire.PayloadLength);
+                        return new RemoteRequest { Type = "input.pen", BinaryData = payload };
+                    }
+                    default:
+                        throw new InvalidDataException("不支持的二进制消息类型");
+                }
             }
             message.Position = 0;
             return (RemoteRequest)new DataContractJsonSerializer(typeof(RemoteRequest)).ReadObject(message)!;

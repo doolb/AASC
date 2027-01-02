@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARIES = {"LinuxUnifiedHost", "browser/BrowserMedia", "browser/OfficeTransport"}
+BINARIES = {"LinuxUnifiedHost", "vd-vaapi-capture", "browser/BrowserMedia", "browser/OfficeTransport"}
 LICENSES = {"browser/licenses/OfficeTransport-LICENSES.txt", "browser/licenses/Concentus-LICENSE.txt",
             "browser/licenses/SIPSorcery-LICENSE.md"}
 

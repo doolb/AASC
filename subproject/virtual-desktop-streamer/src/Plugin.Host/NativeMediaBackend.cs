@@ -25,6 +25,7 @@ namespace Aasc.Streamer.Plugin.Host
         public event Action? Revoked;
         private readonly object gate = new object();
         private readonly Assembly? vendor;
+        private readonly VendorMetadataResolver? metadata;
         private readonly Type? hooks;
         private object? capture;
         private Action<byte[], int, int>? publish;
@@ -52,9 +53,9 @@ namespace Aasc.Streamer.Plugin.Host
 
         public NativeMediaBackend()
         {
-            vendor = Assembly.GetEntryAssembly();
-            if (vendor?.GetName().Name != "VirtualDesktop.Streamer" || vendor.GetName().Version?.ToString() != "1.34.19.0" ||
-                vendor.ManifestModule.ModuleVersionId != new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17")) { vendor = null; return; }
+            metadata = VendorMetadataResolver.TryCreate(Assembly.GetEntryAssembly());
+            if (metadata == null) { vendor = null; return; }
+            vendor = metadata.Assembly;
             hooks = vendor.GetType("Aasc.Streamer.NativeMediaBridgeV1");
             NativeEncoderBridge.Install();
             if (hooks == null) return;
@@ -64,7 +65,7 @@ namespace Aasc.Streamer.Plugin.Host
             nativeInputHook?.SetValue(null, (Func<object, object>)MergeNativeInput);
         }
 
-        private FieldInfo Field(int token) => vendor!.ManifestModule.ResolveField(token);
+        private FieldInfo Field(int token) => metadata!.ResolveField(token);
         private bool NativeActive => vendor != null && (bool)Field(0x040002DA).GetValue(null);
         public HostMediaCapabilities GetCapabilities()
         {
@@ -151,12 +152,13 @@ namespace Aasc.Streamer.Plugin.Host
                 NativeStage("begin");CheckAvailable();
                 var messaging=MessageClient()!;NativeStage("message-state="+PeerStatus(messaging));
                 if(PeerStatus(messaging)!=0)throw new InvalidOperationException("宿主原协议正在连接或已被占用");
-                var local=vendor!.GetType("\u008c.\u0001",true);
+                var local=metadata!.GetTypeByOriginalName("\u008c.\u0001");
                 var aes=(System.Security.Cryptography.Aes)local.GetFields(BindingFlags.NonPublic|BindingFlags.Static).Single(field=>field.FieldType==typeof(System.Security.Cryptography.Aes)).GetValue(null);
                 var computer=local.GetFields(BindingFlags.NonPublic|BindingFlags.Static).Single(field=>field.FieldType.Name=="Computer").GetValue(null);
                 bool encrypted=(bool)computer.GetType().GetProperty("EncryptLocalTraffic")!.GetValue(computer);
                 var marker=local.GetMethods(BindingFlags.NonPublic|BindingFlags.Static).Single(method=>method.GetParameters().Length==1&&method.GetParameters()[0].ParameterType==typeof(bool));
-                var pause=local.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.Name=="\u0001"&&method.ReturnType==typeof(void)&&method.GetParameters().Length==0);
+                var pauseName=metadata.ResolveMethodName(local,"\u0001");
+                var pause=local.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.Name==pauseName&&method.ReturnType==typeof(void)&&method.GetParameters().Length==0);
                 nativePeerOwned=true;
                 var lifetime=nativeCancellation=new CancellationTokenSource();
                 try {
@@ -168,11 +170,16 @@ namespace Aasc.Streamer.Plugin.Host
                         codecProperty.SetValue(codecSettings,Enum.Parse(codecProperty.PropertyType,"H264"));
                     }
                     NativeStage("pause-discovery");pause.Invoke(null,null);marker.Invoke(null,new object[]{true});
-                    var names=new[]{"VirtualDesktop.Net.NetMessagingClient","\u0082\u0002.\u0003","\u008c.\u0005","\u001f.\u0005"};
+                    var slotTypes=new[]{
+                        vendor.GetType("VirtualDesktop.Net.NetMessagingClient",true)!,
+                        metadata.GetTypeByOriginalName("\u0082\u0002.\u0003"),
+                        metadata.GetTypeByOriginalName("\u008c.\u0005"),
+                        metadata.GetTypeByOriginalName("\u001f.\u0005")
+                    };
                     var slots=new object[4];var listeners=new System.Net.Sockets.TcpListener[4];var ports=new int[4];
                     var manager=vendor.GetType("VirtualDesktop.Streamer.ConnectionManager",true);
                     for(int index=0;index<4;index++) {
-                        string typeName=names[index];slots[index]=manager.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.ReturnType.FullName==typeName&&method.GetParameters().Length==0).Invoke(null,null);
+                        Type targetType=slotTypes[index];slots[index]=manager.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(method=>method.ReturnType==targetType&&method.GetParameters().Length==0).Invoke(null,null);
                         var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();nativeListeners.Add(listener);listeners[index]=listener;ports[index]=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
                     }
                     var task=System.Threading.Tasks.Task.Run(async()=>{
@@ -186,7 +193,7 @@ namespace Aasc.Streamer.Plugin.Host
                             var old=(System.Net.Sockets.TcpClient?)clientField.GetValue(channel);old?.Close();clientField.SetValue(channel,accepted);
                             System.IO.Stream stream=accepted.GetStream();
                             if(index==0||encrypted) {
-                                var streamType=vendor.GetType("\u0094\u0002.\u0002",true);
+                                var streamType=metadata.GetTypeByOriginalName("\u0094\u0002.\u0002");
                                 var create=streamType.GetConstructor(BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(System.IO.Stream),typeof(System.Security.Cryptography.Aes)},null)!;
                                 stream=(System.IO.Stream)create.Invoke(new object[]{stream,aes});
                             }
@@ -239,7 +246,7 @@ namespace Aasc.Streamer.Plugin.Host
             // 原断线回调需要访问后端，等待原任务时不能持有媒体锁。
             var manager=vendor!.GetType("VirtualDesktop.Streamer.ConnectionManager",true);
             try {
-                string name=disconnected?"\u0002":"\u0001";
+                string name=metadata!.ResolveMethodName(manager,disconnected?"\u0002":"\u0001");
                 var method=manager.GetMethods(BindingFlags.Public|BindingFlags.Static).Single(candidate=>candidate.Name==name&&candidate.ReturnType==typeof(System.Threading.Tasks.Task)&&candidate.GetParameters().Length==0);
                 var task=(System.Threading.Tasks.Task)method.Invoke(null,null);
                 if(!task.Wait(10000))throw new TimeoutException("原厂会话清理超时");
@@ -575,7 +582,7 @@ namespace Aasc.Streamer.Plugin.Host
                 input.Call("UseGamepadEmulation", true);
                 try { input.Call("UseTouchInput", touchInputEnabled); } catch (Exception) { }
                 int recordSize = InitializeInputLayout();
-                int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
+                int stateSize = SizeOf(metadata!.ResolveType(0x02003DA1));
                 InitializeInputState(stateSize);
                 mapping = MemoryMappedFile.OpenExisting("VirtualDesktop.InputInjection", MemoryMappedFileRights.ReadWrite);
                 view = mapping.CreateViewAccessor(0, recordSize, MemoryMappedFileAccess.ReadWrite);
@@ -586,8 +593,8 @@ namespace Aasc.Streamer.Plugin.Host
 
         private int InitializeInputLayout()
         {
-                int stateSize = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
-                int recordSize = SizeOf(vendor.ManifestModule.ResolveType(0x02003D9D));
+                int stateSize = SizeOf(metadata!.ResolveType(0x02003DA1));
+                int recordSize = SizeOf(metadata.ResolveType(0x02003D9D));
                 stateOffset = Offset(0x04014AA8);
                 feedbackOffset = Offset(0x04014AA9);
                 if (stateOffset < 0 || stateOffset + stateSize > recordSize) throw new InvalidDataException("共享状态块偏移异常");
@@ -619,7 +626,7 @@ namespace Aasc.Streamer.Plugin.Host
         {
             if (nativeInputMerge != null) return;
             InitializeInputLayout();
-            int size = SizeOf(vendor!.ManifestModule.ResolveType(0x02003DA1));
+            int size = SizeOf(metadata!.ResolveType(0x02003DA1));
             InitializeInputState(size);
             nativeInputMerge = new NativeInputMerge(new NativeInputLayout {
                 Size = size, Keyboard = keyOffset, Keys = (int[])keySlots.Clone(), Mouse = mouseOffset,

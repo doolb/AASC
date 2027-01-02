@@ -37,16 +37,21 @@ public sealed class OriginalControlSessionHandler
         { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly TaskCompletionSource settingsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // 事件驱动唤醒 VideoLoopAsync，替代无条件 40ms 轮询，消除每秒 25 次空闲线程池唤醒并加速切屏/IDR 响应。
+    private readonly SemaphoreSlim videoWakeup = new(0, 1);
     private readonly int maxFps, maxKbps;
     private readonly bool enableClipboard;
-    private int monitor, switchCount, keyFrame;
+    private readonly Func<bool>? canSwitchX11Display;
+    private readonly Func<bool>? cycleX11Display;
+    private int monitor, switchCount, reloadCount, keyFrame;
     private long frames, videoBytes, pcmBytes, audible, idrs;
     private long started;
     private (DisplayDescriptor Display, int Width, int Height, int Fps, bool Legacy)? sentFormat;
 
     public OriginalControlSessionHandler(UnifiedProtocolHost host, IOriginalDesktopCaptureBackend video,
         IAudioCaptureBackend audio, IOriginalInputBackend input, Action<string> report,
-        int monitor = 0, int maxFps = 60, int maxKbps = 20000, bool enableClipboard = false, bool measure = false)
+        int monitor = 0, int maxFps = 60, int maxKbps = 20000, bool enableClipboard = false, bool measure = false,
+        Func<bool>? canSwitchX11Display = null, Func<bool>? cycleX11Display = null)
     {
         this.host = host;
         this.video = video;
@@ -57,6 +62,8 @@ public sealed class OriginalControlSessionHandler
         this.maxFps = maxFps;
         this.maxKbps = maxKbps;
         this.enableClipboard = enableClipboard;
+        this.canSwitchX11Display = canSwitchX11Display;
+        this.cycleX11Display = cycleX11Display;
         if (monitor < 0 || maxFps is < 5 or > 120 || maxKbps is < 256 or > 100000)
             throw new ArgumentOutOfRangeException(nameof(monitor));
         if (audio.Format is not { SampleRate: 48000, Channels: 2, BitsPerSample: 16 })
@@ -66,7 +73,7 @@ public sealed class OriginalControlSessionHandler
             [MessageType.BeginStreaming] = RequestKeyFrame,
             [MessageType.ForceKeyFrame] = RequestKeyFrame,
             [MessageType.ShowDesktop] = RequestKeyFrame,
-            [MessageType.SwitchMonitor] = _ => Interlocked.Increment(ref switchCount),
+            [MessageType.SwitchMonitor] = _ => { Interlocked.Increment(ref switchCount); SignalVideoLoop(); },
             [MessageType.DisposeGamepadEmulation] = _ => input.ReleaseGamepad(),
             [MessageType.UpdateRequired] = _ => Reply(MessageType.UpdateUnavailable),
             [MessageType.Disconnect] = _ => disconnected.TrySetResult(),
@@ -83,14 +90,33 @@ public sealed class OriginalControlSessionHandler
         streamer.CanLaunchSteamVR = false;
         streamer.ActiveCodec = VideoCodec.H264;
         streamer.AdapterName = host.ComputerInfo.Name;
-        streamer.CanSwitchMonitor = video.EnumerateDisplays().Count > 1;
+        streamer.CanSwitchMonitor = video.EnumerateDisplays().Count > 1 || canSwitchX11Display?.Invoke() == true;
         // 旧版 Android 已开始上传输入时不会读取测速数据。默认使用原厂关闭自动测速的合法零长度头。
         streamer.AutoAdjustBitrate = measure;
         streamer.InitializeAsServer(host.ControlChannel);
         host.ControlChannel.ObfM_21488(Dispatch);
     }
 
-    private void RequestKeyFrame(NetMessage _) => Interlocked.Exchange(ref keyFrame, 1);
+    private void SignalVideoLoop()
+    {
+        if (videoWakeup.CurrentCount == 0)
+        {
+            try { videoWakeup.Release(); } catch (SemaphoreFullException) { }
+        }
+    }
+
+    private void RequestKeyFrame(NetMessage _)
+    {
+        Interlocked.Exchange(ref keyFrame, 1);
+        SignalVideoLoop();
+    }
+
+    /// <summary>外部（如辅助插件 config.set desktop.x11Display）切换 X11 DISPLAY 后触发热重建视频与输入，不断开原协议会话。</summary>
+    public void RequestDisplayReload()
+    {
+        Interlocked.Increment(ref reloadCount);
+        SignalVideoLoop();
+    }
 
     private void Dispatch(object? sender, NetMessage message)
     {
@@ -98,6 +124,7 @@ public sealed class OriginalControlSessionHandler
         if (!settingsReady.Task.IsCompleted) report($"handshake type={kind} length={message.ObfM_21476()-5}");
         if (user.IsInitialized && mobile.IsInitialized) settingsReady.TrySetResult();
         if (handlers.TryGetValue(kind, out Action<NetMessage>? receive)) receive(message);
+        else SignalVideoLoop();
     }
 
     private void QueueClipboard(NetMessage message)
@@ -233,9 +260,45 @@ public sealed class OriginalControlSessionHandler
     {
         while (!token.IsCancellationRequested)
         {
+            bool reloaded = Interlocked.Exchange(ref reloadCount, 0) != 0;
+            int pendingSwitch = Interlocked.Exchange(ref switchCount, 0);
+            if (reloaded)
+            {
+                input.ReloadDisplay();
+                monitor = 0;
+                sentFormat = null;
+            }
             IReadOnlyList<DisplayDescriptor> displays = video.EnumerateDisplays();
             if (displays.Count == 0) throw new IOException("no_desktop");
-            monitor = (monitor % displays.Count + Interlocked.Exchange(ref switchCount, 0) % displays.Count) % displays.Count;
+            if (pendingSwitch != 0)
+            {
+                int nextIndex = monitor + pendingSwitch;
+                // 当前 DISPLAY 仅单屏或已切到末尾时，若 Linux 宿主支持多 X11 会话（如 :0 / :1），轮换到下一个 DISPLAY。
+                if (cycleX11Display != null && (displays.Count <= 1 || nextIndex >= displays.Count))
+                {
+                    if (cycleX11Display())
+                    {
+                        Interlocked.Exchange(ref reloadCount, 0);
+                        input.ReloadDisplay();
+                        displays = video.EnumerateDisplays();
+                        if (displays.Count == 0) throw new IOException("no_desktop");
+                        monitor = 0;
+                        sentFormat = null;
+                    }
+                    else
+                    {
+                        monitor = (monitor % displays.Count + pendingSwitch % displays.Count) % displays.Count;
+                    }
+                }
+                else
+                {
+                    monitor = (monitor % displays.Count + pendingSwitch % displays.Count) % displays.Count;
+                }
+            }
+            else if (monitor >= displays.Count)
+            {
+                monitor = 0;
+            }
             DisplayDescriptor display = displays[monitor];
             DesktopProfile profile = Profile();
             bool legacy = mobile.HmdType < HmdType.ObfF_15ED4;
@@ -275,12 +338,16 @@ public sealed class OriginalControlSessionHandler
             {
                 while (!pump.IsCompleted && !token.IsCancellationRequested)
                 {
-                    await Task.Delay(40, token).ConfigureAwait(false);
-                    if (Volatile.Read(ref switchCount) != 0 || Profile() != profile) break;
+                    int waitMs = pendingSince != 0 ? 40 : 500;
+                    Task waitSignal = videoWakeup.WaitAsync(waitMs, token);
+                    await Task.WhenAny(pump, waitSignal).ConfigureAwait(false);
+                    if (pump.IsCompleted) break;
+                    if (Volatile.Read(ref switchCount) != 0 || Volatile.Read(ref reloadCount) != 0 || Profile() != profile) break;
                     // 短 GOP 保证正常负载下很快就有新 IDR。先让流水线连续送帧，避免周期性的请求造成黑屏。
                     if (Interlocked.Exchange(ref keyFrame, 0) != 0 && pendingSince == 0 && Volatile.Read(ref first) != 0)
                     {
                         pendingSince = Stopwatch.GetTimestamp();
+                        video.RequestKeyFrame();
                         report("video refresh requested");
                     }
                     if (pendingSince == 0) continue;

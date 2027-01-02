@@ -19,6 +19,7 @@ namespace VirtualDesktopClient;
 public partial class NativeVideoWindow
 {
     private bool videoSupported,drawerOpen,mediaPending;
+    private int videoRotation;
     private int virtualButtons,virtualLx,virtualLy,virtualRx,virtualRy;
     private Point? padPosition;
     private readonly string preferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","device.json");
@@ -30,6 +31,8 @@ public partial class NativeVideoWindow
     private void ConnectionModeChanged(object sender,SelectionChangedEventArgs e){if(Account!=null)UpdateConnectionMode();}
     private void UpdateConnectionMode()
     {
+        SyncNativeModeVisibility();
+        if(IsNativeManualMode)return;
         bool direct=IsDirectMode;
         bool activeDirect=session?.Direct??direct;
         EncodingPanel.Visibility=activeDirect?Visibility.Collapsed:Visibility.Visible;
@@ -109,14 +112,14 @@ public partial class NativeVideoWindow
     }
     private bool SaveDevice()
     {
-        if(probeReport!=null)return true; // 自动探针的临时地址和账号不能覆盖用户设备偏好。
+        if(probeReport!=null||IsNativeManualMode)return true; // 自动探针或原生协议表单不覆盖 VD 设备偏好。
         try { Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);File.WriteAllText(preferences,JsonSerializer.Serialize(new WpfDevice(Address.Text,int.Parse(Port.Text),Mac.Text,Account.Text.Trim(),IsTunnelMode?"tunnel":IsDirectMode?"direct":"plugin",requestedTransport,requestedOfficeTier)));return true; }
         catch(Exception){Status.Text="本地设备记录未能保存";return false;}
     }
     private void OnMessage(JsonElement message)
     {
         try {
-            if(TaskbarFusion.Route(fusion,message)||TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
+            if(TaskbarFusion.Route(fusion,message)||TryRouteDisplayResolutionMessage(message)||TryRouteClipboardFileMessage(message)||securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
             switch(message.GetProperty("type").GetString()) {
                 case "session.pong":ControllerStatus.Text=ClientUi.Controllers(message);break;
                 case "session.ready":
@@ -137,9 +140,11 @@ public partial class NativeVideoWindow
                     AudioButton.IsEnabled=AudioEnabled.IsEnabled=ClientUi.Capability(message,"audio");
                     SnapshotButton.IsEnabled=videoSupported&&session?.Direct!=true;TelemetryButton.IsEnabled=ClientUi.Capability(message,"telemetry");
                     AutoSleep.IsEnabled=SleepButton.IsEnabled=ClientUi.Capability(message,"power");
-                    if(session?.Direct==true) BindFusion(auxPluginReady?auxPlugin?.Capabilities:null);
+                    if(session?.Direct==true){BindFusion(auxPluginReady?auxPlugin?.Capabilities:null);BindDisplayResolution(auxPluginReady?auxPlugin?.Capabilities:null);ClosePen(true);}
                     else {
                         BindFusion(message);
+                        BindDisplayResolution(message);
+                        BindPen(message);
                         textInputSupported=ClientUi.Capability(message,"textInput");clipboardSupported=ClientUi.Capability(message,"clipboard");clipboardImageSupported=ClientUi.Capability(message,"clipboardImage");SetClipboardFileCapabilities(message);
                         UpdateTextClipboardControls();
                         if(clipboardSupported&&syncClipboard)Send(new{type="clipboard.subscribe",enabled=true});
@@ -238,6 +243,18 @@ public partial class NativeVideoWindow
     {
         bool full=WindowStyle!=WindowStyle.None;WindowStyle=full?WindowStyle.None:WindowStyle.SingleBorderWindow;WindowState=full?WindowState.Maximized:WindowState.Normal;
     }
+    private void RotateVideoClick(object sender,RoutedEventArgs e)
+    {
+        videoRotation=(videoRotation+90)%360;
+        if(playback!=null)playback.RotationDegrees=videoRotation;
+        if(RotateButton!=null)RotateButton.Content=videoRotation==0?"旋转 90°":$"旋转 {videoRotation}°";
+        if(SmallWindow&&!SingleWindowSmallActive&&playback is {Width:>0,Height:>0})
+        {
+            int w=videoRotation is 90 or 270?playback.Height:playback.Width;
+            int h=videoRotation is 90 or 270?playback.Width:playback.Height;
+            UpdateSmallAspect(w,h);
+        }
+    }
     private async void VideoStartClick(object sender,RoutedEventArgs e){try{await StartVideoAsync();}catch(Exception error){Fail(error);}}
     private async Task StartVideoAsync()
     {
@@ -264,10 +281,10 @@ public partial class NativeVideoWindow
             Guid id=Guid.NewGuid();
             string tier=probeReport!=null?VideoTransport.NormalizeTier(Environment.GetEnvironmentVariable("VD_PROBE_OFFICE")):requestedOfficeTier;
             office.SelectOffice(id,tier);
-            playback=new NativePlayback(video.VideoHandle,id,tier,office.SendAsync,office.SupportsOfficeYuv);
+            playback=new NativePlayback(video.VideoHandle,id,tier,office.SendAsync,office.OfficeMode);
             video.Repaint=playback.RequestRepaint;
         }
-        else playback=new NativePlayback(video.VideoHandle);
+        else { playback=new NativePlayback(video.VideoHandle){RotationDegrees=videoRotation}; }
         int attempt=generation;playback.Failed=error=>Fail(error,attempt);
         if(AudioEnabled.IsChecked==true&&AudioEnabled.IsEnabled)StartSound();
         VideoPlaceholder.Visibility=Visibility.Collapsed;VideoContainer.Visibility=Visibility.Visible;
@@ -324,10 +341,12 @@ public partial class NativeVideoWindow
         StopFusion();
         ResetStillMode();
         Metrics.Text="视频已停止";
-        UpdateReceiverQuality(null);CloseTablet(true);
+        UpdateReceiverQuality(null);CloseTablet(true);ClosePen(true);
         annotations?.SetDrawing(false,true);RestoreWindow();
         await StopEnhancementAsync();if(enhancementStarting!=null)await enhancementStarting;
         video.Repaint=null;
+        videoRotation=0;
+        if(RotateButton!=null)RotateButton.Content="旋转 90°";
         var active=playback;playback=null;active?.Cancel();if(active!=null)await Task.Run(active.Dispose);
         ApplyRoute.IsEnabled=false;
         mediaPending=false;TransportStatus.Text="当前：尚未开始";StopSound();VideoContainer.Visibility=Visibility.Hidden;VideoPlaceholder.Visibility=Visibility.Visible;
@@ -453,7 +472,7 @@ public partial class NativeVideoWindow
     private void PadWheel(object sender,MouseWheelEventArgs e){if(!inputEnabled)return;float scaled=ScaleWheelDelta(e.Delta);if(scaled!=0)Send(new{type="input.send",kind="Scroll",y=scaled});e.Handled=true;}
     private void BuildInputTools()
     {
-        InitializeMappingPanel();InitializePeripherals();InitializeAnnotations();InitializeTablet();
+        InitializeMappingPanel();InitializePeripherals();InitializeAnnotations();InitializeTablet();InitializePen();
         foreach(var key in ClientUi.Keys){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{if(AllowInput)keyboardSources?.Set("shortcut",key.VirtualKey,true,!IsModifierVirtualKey(key.VirtualKey));},()=>keyboardSources?.Set("shortcut",key.VirtualKey,false),repeat:!IsModifierVirtualKey(key.VirtualKey));ShortcutKeys.Children.Add(button);}
         foreach(var key in ClientUi.PadButtons){var button=new Button{Content=key.Label,MinWidth=48,Padding=new Thickness(9,8,9,8)};Hold(button,()=>{virtualButtons|=key.Bit;SendVirtualPad();},()=>{virtualButtons&=~key.Bit;SendVirtualPad();});PadButtons.Children.Add(button);}
         foreach(var key in new[]{("L ↑",0,0,32767),("L ↓",0,0,-32767),("L ←",0,-32767,0),("L →",0,32767,0),("R ↑",1,0,32767),("R ↓",1,0,-32767),("R ←",1,-32767,0),("R →",1,32767,0)}){var button=new Button{Content=key.Item1,Padding=new Thickness(9,8,9,8)};Hold(button,()=>SetStick(key.Item2,key.Item3,key.Item4),()=>SetStick(key.Item2,0,0));StickButtons.Children.Add(button);}

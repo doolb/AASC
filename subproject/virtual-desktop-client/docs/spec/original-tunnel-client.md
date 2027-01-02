@@ -411,3 +411,41 @@ Windows 公网设备卡 → 标记 WindowsPublic
 证书或授权拒绝、已连通或用户取消 → 不重试
 Windows 普通用户失败 → 仅提示检查 UDP 网络
 ```
+
+
+## 双栈 OfficeTransport（pion/ice/v4 + QUIC）通用隧道与反向端口转发
+
+```text
+统一通道抽象 ITunnelChannel =
+  Label, IsOpen, BufferedAmount, Send(byte[]), OnMessage(byte[]), OnClose()
+  实现 1: SipsorceryTunnelChannel（包装既有 RTCDataChannel，保持旧宿主与未安装 OfficeTransport 环境 100% 兼容）
+  实现 2: QuicTunnelChannel（映射到 OfficeTransport 独立单向 QUIC 流，通道号 30..37）
+
+双栈 QUIC 隧道协商（OriginalTunnelClient，覆盖完整原协议、仅端口转发与手机 ADB 公网转发）=
+  gateway.ready 附带可选 quicTunnel: true
+  若 quicTunnel == true 且 OfficePeer.Installed == true：
+    启动 OfficePeer（mode="tunnel", server=false, relay=attempt!=Direct, url=turn?.urls ?? stun）
+    OfficePeer（Go pion/ice/v4）同时收集全部 IPv4 + IPv6 全局单播 host 及 STUN srflx 候选（允许中转轮次仅收集 relay）
+    → 发送 rtc.original.offer { id, data: localCandidatesJson, transport: "quic", allowTurn, turnTcp, enablePlugin, enableForward, forwardOnly }
+    → 接收宿主 rtc.answer { id, data: remoteCandidatesJson } 并交给 OfficePeer
+    → 等待 OfficePeer 输出 OfficeRecord.Connected（OfficePath: Local, Remote, IPv6, Relayed, SameHost）
+    → 按需打开对应 QuicTunnelChannel（30=Messaging, 31=Input, 32=Video, 33=Audio, 34=Discovery, 35=Plugin, 36=ForwardTcp, 37=ForwardUdp）
+    → PathLabel 汇报真实双栈路径（含 IPv6/IPv4 与 QUIC 标识），后续业务/Discovery/PortForward 帧格式与既有协议完全一致
+  否则：沿用既有 SIPSorcery WebRTC 协商与 Trickle ICE 路径
+
+双向（正向 + 反向）TCP / UDP 端口转发（PortForwardStore + PortForwardManager + WPF/Android UI）=
+  PortForwardRule 新增 Direction = "forward"（默认，兼容旧 JSON）| "reverse"
+  校验规则：
+    forward: LocalPort ∈ [1024, 65535], RemotePort ∈ [1, 65535], RemoteHost 为宿主回环或私网 IP
+    reverse: RemotePort ∈ [1024, 65535]（远端监听端口）, LocalPort ∈ [1, 65535]（本地目标端口）, RemoteHost 字段复用为本地目标 IP（默认 127.0.0.1，须满足 IsAllowedTargetIp）
+  反向 TCP（ForwardTcp 通道操作码 10..19）：
+    规则启动 → 分配 listenId，发送 RevListenReq(10, listenId, { protocol:"tcp", port:RemotePort, bindAll:BindAll })
+    → 10s 内等待 RevListenOk(11) 或 RevListenErr(12)（超时提示宿主不支持反向转发，请更新宿主）
+    → 收到 RevTcpAccept(14, streamId, 4B listenId) → 校验规则运行中 → 连接本地 (LocalTargetIp, LocalPort)
+    → 成功回发 RevTcpAcceptOk(15) 并启动双向拷贝（RevTcpData(17) / RevTcpFin(18) / RevTcpRst(19)），失败回发 RevTcpAcceptErr(16)
+    → 规则停用/删除/断开时发送 RevUnlisten(13, listenId) 并关闭全部关联流
+  反向 UDP（ForwardTcp 控制 10..13 + ForwardUdp 数据 10..12）：
+    规则启动 → 发送 RevListenReq(10, listenId, { protocol:"udp", port:RemotePort, bindAll:BindAll }) 等待 RevListenOk/Err
+    → 收到 RevUdpH2C(10, flowId, 4B listenId + payload) → 按 flowId 建/复用本地连接式 UdpClient 发往本地目标，收包经 RevUdpC2H(11, flowId + payload) 发回宿主
+    → 60s 空闲或停用规则时清理 flow 并发送 RevUdpClose(12) + RevUnlisten(13)
+```

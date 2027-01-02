@@ -64,6 +64,10 @@ function New-Run([string]$Name) {
     $scenario.enablePath = Join-Path $PluginHome 'enabled.json'
     $script:toolsRoot = Join-Path ([IO.Path]::GetDirectoryName($PluginHome)) 'Tools'
     $script:dashboard = Join-Path $PluginHome 'plugins\plugin-dashboard.dll'
+    $script:fakeSys32 = Join-Path $root ($Name + '\fake-system32')
+    $script:fakeSysWow64 = Join-Path $root ($Name + '\fake-syswow64')
+    [void][IO.Directory]::CreateDirectory($script:fakeSys32)
+    [void][IO.Directory]::CreateDirectory($script:fakeSysWow64)
     [void][IO.Directory]::CreateDirectory($BackupRoot)
 }
 
@@ -89,7 +93,7 @@ try {
     Reject { Get-StreamerSetupResult 1603 } '1603'
     Check ((Get-StreamerInstallAction $StreamerFactoryHash $StreamerBootstrapHash $true) -eq 'add-plugin') '支持原版'
     Check ((Get-StreamerInstallAction $StreamerBootstrapHash $StreamerBootstrapHash $true) -eq 'reuse') '新版不重复替换'
-    Check ($StreamerPreviousHashes.Count -eq 2 -and ($StreamerPreviousHashes | Select-Object -Unique).Count -eq 2) '两种已核对的旧版'
+    Check ($StreamerPreviousHashes.Count -eq 4 -and ($StreamerPreviousHashes | Select-Object -Unique).Count -eq 4) '四种已核对的旧版'
     foreach ($legacy in $StreamerPreviousHashes) {
         Check ((Get-StreamerInstallAction $legacy $StreamerBootstrapHash $true) -eq 'upgrade') '旧引导仅允许升级'
         Reject { Get-StreamerInstallAction $StreamerFactoryHash $legacy $true } '引导摘要'
@@ -123,18 +127,21 @@ try {
         'Aasc.Streamer.Plugin.Host.dll', 'Aasc.Streamer.Plugin.Sdk.dll',
         'AASC/VirtualDesktopStreamer/plugins/plugin-dashboard.dll', 'AASC/VirtualDesktopStreamer/plugins/remote-gamepad.dll',
         "AASC/Tools/BrowserMedia/$version/BrowserMedia.exe", "AASC/Tools/BrowserMedia/$version/core/Client.Core.exe",
-        "AASC/Tools/StreamerPlugins/$version/features/PluginFeatures.exe", "AASC/Tools/StreamerPlugins/$version/assemblies/VirtualDesktop.Net.dll")) {
+        "AASC/Tools/StreamerPlugins/$version/features/PluginFeatures.exe", "AASC/Tools/StreamerPlugins/$version/assemblies/VirtualDesktop.Net.dll",
+        "AASC/Tools/WintabBridge/$version/x64/wintab32.dll", "AASC/Tools/WintabBridge/$version/x86/wintab32.dll")) {
         $path = Join-Path $stage $name
         if ($name -eq 'VirtualDesktop.Streamer.exe') { Write-ExeSample $path $StreamerBootstrapHash }
+        elseif ($name -like '*/wintab32.dll') { Put $path ('AASC_VIRTUAL_WINTAB_V1-' + $name) }
         else { Put $path ('sample-' + $name) }
         $items += @{ path = $name; sha256 = (Hash $path) }
     }
     Put (Join-Path $stage 'installer.json') (@{ schema = 1; version = $version; files = $items } | ConvertTo-Json -Depth 5)
     Put (Join-Path $root 'factory.exe') $factory
     $script:StreamerFactoryHash = Hash (Join-Path $root 'factory.exe')
+    $script:StreamerPatchInputHash = $StreamerFactoryHash
     $script:StreamerSetupHash = $items[0].sha256
     Put (Join-Path $stage 'patch-manifest.json') (@{
-        patchVersion = 3; mediaHooks = $true; inputSha256 = $StreamerFactoryHash
+        patchVersion = 3; mediaHooks = $true; inputSha256 = $StreamerPatchInputHash
         outputSha256 = $items[1].sha256; hostSha256 = $items[2].sha256; sdkSha256 = $items[3].sha256
     } | ConvertTo-Json)
     $script:StreamerBootstrapHash = $StreamerPreviousHashes[0]
@@ -168,6 +175,7 @@ try {
     }
     function Get-SetupHome { return $scenario.fakeHome }
     function Set-SetupHome($Value) { $scenario.fakeHome = $Value }
+    function Get-WintabSystemDirs { return [ordered]@{ x64 = $script:fakeSys32; x86 = $script:fakeSysWow64 } }
     function Protect-SetupPath { }
     function Grant-SetupListeners { }
     function Get-NetFirewallRule { }
@@ -199,6 +207,9 @@ try {
     Check ($report.passed -and $report.action -eq 'install' -and $scenario.setups -eq 1) '首次自动安装原版'
     Check ($report.pluginHome -eq $PluginHome -and $scenario.fakeHome -eq $PluginHome -and $report.tools -eq $toolsRoot) '实际 Data 位置'
     Check ((Hash $scenario.exePath) -eq $items[1].sha256 -and (Hash $dashboard) -eq $items[4].sha256) '写入插件与引导'
+    Check ((Hash (Join-Path $script:fakeSys32 'wintab32.dll')) -eq $items[10].sha256 -and
+        (Hash (Join-Path $script:fakeSysWow64 'wintab32.dll')) -eq $items[11].sha256) '全局安装 x64 与 x86 虚拟 wintab32.dll'
+    Check (-not [IO.File]::Exists((Join-Path $script:fakeSys32 'wintab32_real.dll'))) '全新环境不生成多余 real 备份'
     $bin = Json (Join-Path $BackupRoot 'binaries.json')
     Check ((Hash (Join-Path $bin.backup '4.bak')) -eq $StreamerFactoryHash) '原版 EXE 备份'
     $config = Json $mediaPath
@@ -316,6 +327,25 @@ try {
     $scenario.installCode = 1602
     Reject { Invoke-StreamerSetup } '取消'
     Check ((Json $ReportPath).originalExitCode -eq 1602 -and -not [IO.Directory]::Exists($PluginHome)) '原包取消不改 Data'
+
+    # 验证原有真实 Wacom/绘王 wintab32.dll 自动备份为 wintab32_real.dll、升级重装不覆写、以及失败完整回滚
+    New-Run '原厂Wintab透传与回滚'
+    $scenario.installCode = 0
+    $LaunchViaUi = $false
+    $wacomBytes = 'THIRD_PARTY_WACOM_WINTAB_DRIVER_BINARY'
+    Put (Join-Path $script:fakeSys32 'wintab32.dll') $wacomBytes
+    $wacomHash = Hash (Join-Path $script:fakeSys32 'wintab32.dll')
+    $scenario.unhealthy = $true
+    Reject { Invoke-StreamerSetup } 'not healthy'
+    Check ((Hash (Join-Path $script:fakeSys32 'wintab32.dll')) -eq $wacomHash -and
+        -not [IO.File]::Exists((Join-Path $script:fakeSys32 'wintab32_real.dll'))) '安装失败回滚恢复原厂 wintab32.dll 并清理 real 备份'
+    $scenario.unhealthy = $false
+    Invoke-StreamerSetup
+    Check ((Hash (Join-Path $script:fakeSys32 'wintab32.dll')) -eq $items[10].sha256 -and
+        (Hash (Join-Path $script:fakeSys32 'wintab32_real.dll')) -eq $wacomHash) '原厂驱动自动备份为 wintab32_real.dll 供透传'
+    Invoke-StreamerSetup
+    Check ((Hash (Join-Path $script:fakeSys32 'wintab32_real.dll')) -eq $wacomHash) '升级重装不覆盖已有原厂 wintab32_real.dll'
+
     Write-Host ('安装流程检查通过 ' + $scenario.checks + ' 项')
 } finally {
     $env:VD_PLUGIN_HOME = $initialEnv

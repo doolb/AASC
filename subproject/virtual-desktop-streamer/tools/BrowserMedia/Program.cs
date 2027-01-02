@@ -3,8 +3,9 @@ using System.Net;
 using System.Text.Json;
 using Aasc.Streamer.BrowserMedia;
 
+if(args.Length>0 && args[0]=="--native")return await NativeAdmin.Run(args);
 if(args.Length>0 && args[0]=="--original-tunnel")return await OriginalTunnelProgram.Run(args);
-if(args.Length>0 && args[0]=="--original-gateway")return await OriginalTlsGateway.Run(args);
+if(args.Length>0 && args[0] is "--original-gateway" or "--native-gateway")return await OriginalTlsGateway.Run(args);
 if(args.Length>0 && args[0]=="--original-relay")return await OriginalReverseAgent.Run(args);
 if(args.Length>0 && args[0]=="--setup-relay")return await RelayHostSetup.Run(args);
 if(args.Length>0 && args[0]=="--bind-relay-web")return await RelayBindWebServer.Run(args);

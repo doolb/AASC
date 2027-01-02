@@ -14,6 +14,8 @@ internal readonly record struct OfficeRecord(byte Kind, byte[] Data)
     public const byte Init = 1, Candidates = 2, Connected = 3, Failure = 4;
     public const byte Control = 10, Display = 11, BulkText = 12, BulkBinary = 13, PointerFence = 14;
     public const byte Opus = 20, Motion = 21;
+    public const byte TunnelMessaging = 30, TunnelInput = 31, TunnelVideo = 32, TunnelAudio = 33,
+        TunnelDiscovery = 34, TunnelPlugin = 35, TunnelForwardTcp = 36, TunnelForwardUdp = 37;
     public static int Limit(byte kind) => kind switch
     {
         Init or Candidates or Connected or Failure => 32768,
@@ -23,6 +25,7 @@ internal readonly record struct OfficeRecord(byte Kind, byte[] Data)
         PointerFence => 2048,
         Opus => 1104,
         Motion => 1100,
+        >= TunnelMessaging and <= TunnelForwardUdp => 32 * 1024,
         _ => 0
     };
     public static bool Bulk(string type) => type.StartsWith("file.", StringComparison.Ordinal) ||
@@ -127,11 +130,26 @@ internal sealed class OfficePeer : IAsyncDisposable
     internal async Task<OfficeRecord> ReadAsync(CancellationToken cancel)
     {
         byte[] head = new byte[5];
-        await read.ReadExactlyAsync(head, cancel).ConfigureAwait(false);
+        try
+        {
+            await read.ReadExactlyAsync(head, cancel).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException)
+        {
+            // 子进程关闭或对端网关提前中止会话时转换为明确的中文提示，避免暴露英文底层流异常。
+            throw new IOException("公网办公连接已断开");
+        }
         int length = BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(1));
         if (length <= 0 || length > OfficeRecord.Limit(head[0])) throw new InvalidDataException("未知或过长的办公记录");
         byte[] bytes = new byte[length];
-        await read.ReadExactlyAsync(bytes, cancel).ConfigureAwait(false);
+        try
+        {
+            await read.ReadExactlyAsync(bytes, cancel).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException)
+        {
+            throw new IOException("公网办公连接已断开");
+        }
         if (head[0] == OfficeRecord.Failure)
         {
             string code = Encoding.ASCII.GetString(bytes);
@@ -170,6 +188,36 @@ internal sealed class OfficePeer : IAsyncDisposable
         JsonElement result = await ExpectAsync(signal, "office.connected", cancel).ConfigureAwait(false);
         if (result.GetProperty("relayed").GetBoolean() != PathInfo.Relayed)
             throw new InvalidDataException("办公端点的路径报告不一致");
+    }
+
+    /// <summary>通用隧道模式（mode="tunnel"）第一阶段：启动双栈 IPv4+IPv6 ICE 候选收集并返回本端候选 JSON。</summary>
+    internal async Task<string> StartTunnelGatherAsync(bool server, string stun, RTCIceServer? turn, CancellationToken cancel)
+    {
+        await WriteAsync(OfficeRecord.Init, JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            server,
+            relay = turn != null,
+            url = turn?.urls ?? stun,
+            username = turn?.username ?? "",
+            credential = turn?.credential ?? "",
+            mode = "tunnel"
+        }), cancel).ConfigureAwait(false);
+        OfficeRecord local = await ReadAsync(cancel).ConfigureAwait(false);
+        if (local.Kind != OfficeRecord.Candidates) throw new InvalidDataException("无效的本机隧道候选");
+        return Encoding.UTF8.GetString(local.Data);
+    }
+
+    /// <summary>通用隧道模式第二阶段：喂入对端候选 JSON，完成双栈 ICE + QUIC TLS 1.3 握手并返回真实路径。</summary>
+    internal async Task<OfficePath> CompleteTunnelAsync(string remoteCandidatesJson, RTCIceServer? turn, CancellationToken cancel)
+    {
+        await WriteAsync(OfficeRecord.Candidates, Encoding.UTF8.GetBytes(remoteCandidatesJson), cancel).ConfigureAwait(false);
+        OfficeRecord ready = await ReadAsync(cancel).ConfigureAwait(false);
+        if (ready.Kind != OfficeRecord.Connected) throw new InvalidDataException("缺少隧道路径报告");
+        PathInfo = JsonSerializer.Deserialize<OfficePath>(ready.Data, JsonSerializerOptions.Web)
+            ?? throw new InvalidDataException("无效隧道路径");
+        PathInfo = PathInfo with { TurnTcp = turn?.urls.EndsWith("?transport=tcp", StringComparison.Ordinal) == true };
+        if (PathInfo.Relayed != (turn != null)) throw new InvalidDataException("连接方式与授权不符");
+        return PathInfo;
     }
 
     internal static Task SignalAsync(WebSocket socket, object message, CancellationToken cancel) =>

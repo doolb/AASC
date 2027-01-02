@@ -23,12 +23,24 @@ internal sealed class D3D11VideoHost : HwndHost
     // 只接管窗口内的缩放手势。其余手势继续由系统管理与关闭句柄。
     internal Func<uint,uint,bool>? ZoomGesture;
     internal bool PointerHidden;
+    private int remoteCursorId;
     [DllImport("user32.dll")]private static extern nint SetCursor(nint handle);
+    [DllImport("user32.dll")]private static extern bool GetCursorPos(out NativePoint point);
+    [DllImport("user32.dll")]private static extern nint WindowFromPoint(NativePoint point);
     internal void HideLocalPointer(bool hidden)
     {
         if(PointerHidden==hidden)return;
         PointerHidden=hidden;
-        SetCursor(hidden?0:LoadCursor(0,32512));
+        SetCursor(hidden?0:LoadCursor(0,remoteCursorId!=0?remoteCursorId:32512));
+    }
+    internal void SetRemoteCursor(int cursorId)
+    {
+        // 只接受 14 种 Windows 标准系统光标编号（IDC_*），其余回退默认箭头 32512。
+        int normalized = cursorId is (>= 32512 and <= 32516) or (>= 32642 and <= 32646) or (>= 32648 and <= 32651) ? cursorId : 0;
+        if (remoteCursorId == normalized) return;
+        remoteCursorId = normalized;
+        if (!PointerHidden && VideoHandle != 0 && GetCursorPos(out NativePoint pt) && WindowFromPoint(pt) == VideoHandle)
+            SetCursor(LoadCursor(0, normalized != 0 ? normalized : 32512));
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct GestureInfo
@@ -58,6 +70,7 @@ internal sealed class D3D11VideoHost : HwndHost
     internal Action? Repaint { get; set; }
     public nint VideoHandle { get; private set; }
     public Action<int, nint, nint>? InputMessage;
+    public Action<int, nint, nint>? WintabMessage;
     internal Func<nint, int>? SmallWindowHitTest { get; set; }
     public new Action<string>? TextInput;
     private delegate nint NativeWndProc(nint hwnd, uint message, nint wParam, nint lParam);
@@ -175,6 +188,15 @@ internal sealed class D3D11VideoHost : HwndHost
         return base.TranslateCharCore(ref msg, modifiers);
     }
 
+    internal void CancelMouseCapture()
+    {
+        // 单窗口标题栏拖动切换为本机窗口移动时，立即静默解除子窗口鼠标捕获，不触发额外失焦。
+        mouseButtons = 0;
+        endingCapture = true;
+        try { ReleaseCapture(); }
+        finally { endingCapture = false; }
+    }
+
     private void BeginMouseCapture(nint hwnd)
     {
         // 原生视频已持有焦点时，重复调用 WPF Focus 会先把焦点交给父窗口，
@@ -190,6 +212,13 @@ internal sealed class D3D11VideoHost : HwndHost
 
     protected override nint WndProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
+        // 纯 Wintab 1.4 窗口消息区间（WT_DEFBASE 0x7FF0..0x7FFF），直通给 WintabCapture 避免落入鼠标/IME 路径。
+        if (message is >= 0x7FF0 and <= 0x7FFF && WintabMessage is { } onWintab)
+        {
+            onWintab(message, wParam, lParam);
+            handled = true;
+            return 0;
+        }
         if (message is 0x0f or 0x05) Repaint?.Invoke(); // WM_PAINT / WM_SIZE 只通知，重绘由工作线程负责。
         // 只有小窗边缘才让顶层窗口处理移动或缩放。画面内开始的远程拖动即使经过边缘也不能丢失抬键。
         if (message == 0x84 && SmallWindowHitTest is { } hit)
@@ -197,8 +226,11 @@ internal sealed class D3D11VideoHost : HwndHost
             handled = true;
             return mouseButtons == 0 && hit(lParam) > SmallWindowGeometry.Client ? -1 : SmallWindowGeometry.Client;
         }
-        // 仅隐藏当前视频窗口客户区的指针，不改系统级显示计数。
-        if(message==0x20&&PointerHidden&&((long)lParam&0xffff)==1){SetCursor(0);handled=true;return 1;}
+        // 仅隐藏或替换当前视频窗口客户区的指针，不改系统级显示计数。
+        if(message==0x20&&((long)lParam&0xffff)==1){
+            if(PointerHidden){SetCursor(0);handled=true;return 1;}
+            if(remoteCursorId!=0){SetCursor(LoadCursor(0,remoteCursorId));handled=true;return 1;}
+        }
         if(message==0x119&&ZoomGesture!=null){
             var gesture=new GestureInfo{Size=(uint)Marshal.SizeOf<GestureInfo>()};
             if(GetGestureInfo(lParam,ref gesture)&&gesture.Id==3&&ZoomGesture(gesture.Flags,(uint)gesture.Arguments)){
@@ -481,11 +513,18 @@ internal sealed class D3D11VideoPresenter : IDisposable
         processing.VideoProcessorSetStreamFrameFormat(processor,0,VideoFrameFormat.Progressive);
     }
 
-    public void Present(IMFSample sample,VideoFrameLayout layout,FrameGenerationRequest? request,long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull,float zoom=1)
+    public void Present(IMFSample sample,VideoFrameLayout layout,FrameGenerationRequest? request,long timestamp,Func<bool> keepProcessing,Func<bool> backlogFull,float zoom=1,Shared.OfficeCropRect? crop=null,int cropDesktopWidth=0,int cropDesktopHeight=0,int rotationDegrees=0)
     {
+        Shared.OfficeCropRect? frameCrop = crop is { Empty: false } desktopCrop
+            ? Shared.SingleWindowGeometry.ScaleCropToFrame(desktopCrop, cropDesktopWidth, cropDesktopHeight, layout.Width, layout.Height)
+            : null;
         int mx=VideoFrameLayout.ZoomMargin(layout.Width,zoom),my=VideoFrameLayout.ZoomMargin(layout.Height,zoom);
-        var sourceRegion=new RawRect(layout.Left+mx,layout.Top+my,layout.Left+layout.Width-mx,layout.Top+layout.Height-my);
+        var sourceRegion = frameCrop is { Empty: false } fc
+            ? new RawRect(layout.Left + fc.X, layout.Top + fc.Y, layout.Left + fc.Right, layout.Top + fc.Bottom)
+            : new RawRect(layout.Left + mx, layout.Top + my, layout.Left + layout.Width - mx, layout.Top + layout.Height - my);
         int inputWidth=layout.Width,inputHeight=layout.Height,codedWidth=layout.CodedWidth,codedHeight=layout.CodedHeight;
+        int fitWidth = frameCrop is { Empty: false } fcSize ? fcSize.Width : inputWidth;
+        int fitHeight = frameCrop is { Empty: false } fcSizeH ? fcSizeH.Height : inputHeight;
         using var buffer=sample.GetBufferByIndex(0);
         using var gpu=buffer.QueryInterfaceOrNull<IMFDXGIBuffer>();
         ID3D11Texture2D texture; uint slice=0;bool owned=false;
@@ -507,11 +546,12 @@ internal sealed class D3D11VideoPresenter : IDisposable
             string descriptionText=$"{(DxgiDecoded?"DXGI":"NV12")} texture={description.Width}x{description.Height}; coded={codedWidth}x{codedHeight}; visible={layout.Left},{layout.Top},{inputWidth}x{inputHeight}; stride={layout.Stride}; slice={slice}";
             LayoutDescription=descriptionText;lastLayout=layout;lastTextureWidth=description.Width;lastTextureHeight=description.Height;lastDxgiDecoded=DxgiDecoded;
             }
-            VideoViewport viewport=VideoViewport.Fit(width,height,inputWidth,inputHeight);
+            int rot=Shared.VideoRotation.Normalize(rotationDegrees);
+            VideoViewport viewport=VideoViewport.Fit(width,height,fitWidth,fitHeight,rot);
             int drawWidth=viewport.Width,drawHeight=viewport.Height,x=viewport.Left,y=viewport.Top;
             context.ClearRenderTargetView(target!,new Color4(0,0,0,1));
             bool scaled = false;
-            if (ls1 != null)
+            if (ls1 != null && !frameCrop.HasValue && rot == 0)
             {
                 try
                 {
@@ -538,6 +578,14 @@ internal sealed class D3D11VideoPresenter : IDisposable
                 using var input=video.CreateVideoProcessorInputView(texture,enumerator!,new VideoProcessorInputViewDescription {
                     ViewDimension=VideoProcessorInputViewDimension.Texture2D,Texture2D=new Texture2DVideoProcessorInputView { ArraySlice=slice }
                 });
+                Vortice.Direct3D11.VideoProcessorRotation vpRot = rot switch
+                {
+                    90 => Vortice.Direct3D11.VideoProcessorRotation.Rotation90,
+                    180 => Vortice.Direct3D11.VideoProcessorRotation.Rotation180,
+                    270 => Vortice.Direct3D11.VideoProcessorRotation.Rotation270,
+                    _ => Vortice.Direct3D11.VideoProcessorRotation.Identity
+                };
+                processing.VideoProcessorSetStreamRotation(processor!,0,rot!=0,vpRot);
                 processing.VideoProcessorSetStreamSourceRect(processor!,0,true,sourceRegion);
                 processing.VideoProcessorSetStreamDestRect(processor!,0,true,new RawRect(x,y,x+drawWidth,y+drawHeight));
                 processing.VideoProcessorSetOutputTargetRect(processor!,true,new RawRect(0,0,width,height));

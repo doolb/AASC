@@ -113,12 +113,14 @@ internal static class OfficeCompressionChecks
         {
             var profile=OfficeProfile.Find(tier)!;
             var pace=new OfficePacing(profile);
-            check(pace.Delay(100000,42,true)==profile.Interval-42 && pace.Pressure==0,tier+" 首屏不累积限速");
-            check(pace.Delay(130000,40,false)==profile.MaxInterval-40 && pace.Delay(130000,1200,false)==0,
+            int smallElapsed=Math.Min(10, profile.Interval-1);
+            check(pace.Delay(100000,smallElapsed,true)==profile.Interval-smallElapsed && pace.Pressure==0,tier+" 首屏不累积限速");
+            long heavyBytes=(long)profile.BytesPerSecond*2;
+            check(pace.Delay(heavyBytes,10,false)==profile.MaxInterval-10 && pace.Delay(heavyBytes,1200,false)==0,
                 tier+" 大画面软预算扣除编码与确认耗时");
-            check(pace.Delay(profile.BytesPerSecond/10,10,false)==Math.Max(100,profile.Interval)-10,
+            check(pace.Delay(profile.BytesPerSecond/20,10,false)==Math.Max(50,profile.Interval)-10,
                 tier+" 未达上限时按字节比例限速");
-            check(pace.Delay(0,20,false)==profile.Interval-20 && pace.Pressure==0,tier+" 静止恢复输入响应采样");
+            check(pace.Delay(0,smallElapsed,false)==profile.Interval-smallElapsed && pace.Pressure==0,tier+" 静止恢复输入响应采样");
         }
     }
 

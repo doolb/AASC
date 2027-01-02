@@ -14,5 +14,15 @@
   <!-- 仅在「连接公网」页签点击扫码绑定时按需申请，不用于后台或日常连接。 -->
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
-  <application android:usesCleartextTraffic="true" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <application android:usesCleartextTraffic="true">
+    <service android:name="com.aasc.vd.MobileLanService" android:exported="false" android:foregroundServiceType="mediaProjection|specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started LAN video relay from a locally authorized shell source to a single paired viewer, with an ongoing stop notification." />
+    </service>
+    <service android:name="com.aasc.vd.PhoneAdbRelayService" android:exported="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started lightweight public UDP tunnel forwarding exclusively to local 127.0.0.1 ADB port with an ongoing stop notification." />
+    </service>
+  </application>
 </manifest>

@@ -2,7 +2,21 @@
 
 适用于 x86-64 Linux 的本地 X11 图形会话。安装 .NET 10 运行时、FFmpeg 和支持 EWMH 的窗口管理器。需要 XCB、RandR、XTEST、xcb-keysyms、xcb-screensaver。桌面声音使用 PulseAudio 或 PipeWire 的 Pulse 服务及 `pactl`、`parec`。无监听源时音频为静音。安装 `libturbojpeg.so.0` 可以启用有损预览。手柄需要当前用户能访问 `/dev/uinput`。Wayland 原生应用无法作为 X11 窗口列出。
 
-## 在 arch0 启动
+## 在 arch0 / 源码目录直接用 npm 启动与入网
+
+在 `subproject/virtual-desktop-streamer-rebuild` 目录下可直接通过 `npm` 一键公网入网与启动（未显式设置 `DISPLAY`/`XAUTHORITY` 时自动发现当前用户的 `:0` `/tmp/xauth_*` 与 `:1` `~/.Xauthority`，连入后可在 WPF 客户端动态切换 `:0`/`:1`）：
+
+```bash
+cd /mnt/AASC/subproject/virtual-desktop-streamer-rebuild
+
+# 1. 首次公网扫码入网（自动生成 plugin-token.txt 并配置同目录 BrowserMedia）
+npm run start:linux -- --join --relay wss://c.aasc.us/vd-relay/devices --pin ca --name arch0
+
+# 2. 启动原协议 + 插件 + 公网网关（仅给本机网关使用时填 127.0.0.1）
+printf '%s\n' "你的本机局域网账号" | npm run start:linux -- --account-stdin --plugin-address 127.0.0.1
+```
+
+## 在 arch0 启动（发布包方式）
 
 解压后进入 `virtual-desktop-linux-x64`，在已登录桌面的普通用户终端执行。先检查显示器列表，确认 `DISPLAY` 和 `XAUTHORITY` 指向希望共享的桌面。下例使用 Bash，其他机器需将地址换成本机私有 IPv4。
 

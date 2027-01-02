@@ -135,7 +135,7 @@ public sealed partial class UnifiedActivity : Activity
         BuildNavigation();
         SetContentView(root);Window?.SetSoftInputMode(SoftInput.AdjustResize);SetCapabilities(default);
 #if VD_TEST_PROFILE
-        if(!OpenOfficeProbe()&&!OpenShareProbe())BeginIdleTest();
+        if(!OpenNativeProbe()&&!OpenOfficeProbe()&&!OpenShareProbe())BeginIdleTest();
 #else
         // 先显示本地设备，目录证书或网络异常不能阻止用户连接本地。
         root.Post(()=>{try{if(!IsDestroyed&&!IsFinishing&&RenderPublicRelayState()!=null)_=RefreshPublicHostsAsync();}
@@ -151,6 +151,7 @@ public sealed partial class UnifiedActivity : Activity
     private void BuildTools()
     {
         var media=panels["media"];
+        BuildRemoteDisplaySwitcher(media);
         viewOnly=new Switch(this){Text="仅观看（停用键鼠、文字和手柄）"};
         viewOnly.SetTextColor(Color.ParseColor(ClientUi.Ink));media.AddView(viewOnly);
         viewOnly.CheckedChange+=(_,e)=>{
@@ -165,7 +166,8 @@ public sealed partial class UnifiedActivity : Activity
             else{StopAudio();if(pluginPlayback==null)Send(new{type="audio.stop"});}
         };
         snapshot=ui.Button("获取宿主截图",()=>Send(new{type="desktop.snapshot",id=Guid.NewGuid().ToString("N")}));media.AddView(snapshot);snapshotImage=new ImageView(this);snapshotImage.SetAdjustViewBounds(true);media.AddView(snapshotImage,new LinearLayout.LayoutParams(-1,-2));
-        var input=panels["input"];input.AddView(ui.Text("快捷键支持按住；切换工具释放输入。",12,"#66758C"));var keys=ui.Grid(input);
+        var input=panels["input"];
+        input.AddView(ui.Text("快捷键支持按住；切换工具释放输入。",12,"#66758C"));var keys=ui.Grid(input);
         keyMapping=new KeyMappingController(this,ui,pluginVideoArea,input,MappingInput,()=>CanControl&&session!=null&&HasPlayback,Release,text=>status.Text=text,
             (x,y)=>Send(new{type="input.send",kind="MouseRelative",x,y}),MappingAction);
         videoPointer=new VideoPointerController(this,ui,pluginSurface,pluginVideoArea,input,keyMapping,
@@ -250,8 +252,8 @@ public sealed partial class UnifiedActivity : Activity
             status.Text=text;
             if(office!=null)relayStatusView.Text=text;
         });
-        if(officeActive)current.ExtraBinary=(kind,payload)=>
-            kind==OfficeWire.Kind&&ReferenceEquals(session,current)&&officePlayback is {} player
+        current.ExtraBinary=(kind,payload)=>
+            ReferenceEquals(session,current)&&officeActive&&kind==OfficeWire.Kind&&officePlayback is {} player
                 ?player.FeedAsync(payload):Task.CompletedTask;
         current.Failed=error=>RunOnUiThread(()=>{
             if(ReferenceEquals(session,current))
@@ -309,6 +311,7 @@ public sealed partial class UnifiedActivity : Activity
     {
         bool Flag(string key)=>message.ValueKind==JsonValueKind.Object&&ClientUi.Capability(message,key);
         securityClient?.Bind(message);displayClient?.Bind(Flag("sessionDisplay"));annotations?.Bind(Flag("annotations"));
+        BindRemoteDisplaySwitcher(message);
         BindFiles(session?.Files);
         controllerStatus.Text=session==null?"":ClientUi.Controllers(message);
         assistanceStatus.Text=Flag("assisted")?"宿主已同意本次协助，结束时请断开":"";
@@ -329,7 +332,7 @@ public sealed partial class UnifiedActivity : Activity
     private void OnMessage(JsonElement message)
     {
         try{
-            if(securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message))return;
+            if(securityClient?.Receive(message)==true||displayClient?.Receive(message)==true||annotations?.Receive(message)==true||quick.Receive(message)||videoOptions.Receive(message)||HandleRemoteDisplayMessage(message))return;
             switch(message.GetProperty("type").GetString()){
             // session.ready 已交给目录等组件。界面由 ConnectAsync 在握手完成后统一绑定，避免就绪前订阅或重复初始化。
             case "session.ready":break;

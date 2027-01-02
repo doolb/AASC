@@ -10,5 +10,9 @@
   <Compile Include="../../../virtual-desktop-client/src/Shared/FileTransferClient.cs" Link="FileTransferClient.cs" />
   <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeWire.cs" Link="OfficeWire.cs" />
   <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeYuv.cs" Link="OfficeYuv.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeClearCodec.cs" Link="OfficeClearCodec.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeRemoteFx.cs" Link="OfficeRemoteFx.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
+  <Compile Include="../../../virtual-desktop-client/src/Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
  </ItemGroup>
 </Project>

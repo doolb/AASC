@@ -129,7 +129,7 @@ function Copy-SetupTools([string]$Source, [string]$Root, [hashtable]$State) {
     $verified = @{}
     $count = 0
     foreach ($item in $toolEntries) {
-        if ($item.path -notmatch '^AASC/Tools/(BrowserMedia|StreamerPlugins)/([a-f0-9]{12})/[A-Za-z0-9_+./-]+$' -or
+        if ($item.path -notmatch '^AASC/Tools/(BrowserMedia|StreamerPlugins|WintabBridge)/([a-f0-9]{12})/[A-Za-z0-9_+./-]+$' -or
             $Matches[2] -ne $State.version -or $item.path -match '(^|/)\.{1,2}(/|$)') { throw '受管组件路径无效。' }
         $target = Join-Path $Root $item.path.Substring(5)
         $folder = [IO.Path]::GetDirectoryName($target)
@@ -151,6 +151,131 @@ function Copy-SetupTools([string]$Source, [string]$Root, [hashtable]$State) {
         if (($count % 25) -eq 0) { Write-SetupProgress (48 + [int](20 * $count / $toolEntries.Count)) '正在校验媒体与控制组件' }
     }
     return $count
+}
+
+function Get-WintabSystemDirs {
+    return [ordered]@{
+        x64 = (Join-Path $env:SystemRoot 'System32')
+        x86 = (Join-Path $env:SystemRoot 'SysWOW64')
+    }
+}
+
+function Test-AascWintabDll([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return $false }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $marker = [Text.Encoding]::ASCII.GetBytes('AASC_VIRTUAL_WINTAB_V1')
+    for ($i = 0; $i -le ($bytes.Length - $marker.Length); $i++) {
+        $match = $true
+        for ($j = 0; $j -lt $marker.Length; $j++) {
+            if ($bytes[$i + $j] -ne $marker[$j]) { $match = $false; break }
+        }
+        if ($match) { return $true }
+    }
+    return $false
+}
+
+function Register-DeleteOnReboot([string]$Path) {
+    try {
+        $moverType = 'Win32.NativeMoveFileExWintab' -as [type]
+        if (-not $moverType) {
+            $moverType = Add-Type -Namespace 'Win32' -Name 'NativeMoveFileExWintab' -PassThru -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool MoveFileEx(string lpExistingFileName, string lpNewFileName, int dwFlags);
+'@
+        }
+        [void]$moverType::MoveFileEx($Path, [NullString]::Value, 4)
+    } catch { }
+}
+
+function Replace-SystemWintabDll([string]$TargetPath, [string]$SourcePath) {
+    Assert-StreamerPath $TargetPath
+    $dir = [IO.Path]::GetDirectoryName($TargetPath)
+    $temp = Join-Path $dir ('wintab32.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($SourcePath, $temp, $false)
+        if (-not [IO.File]::Exists($TargetPath)) {
+            [IO.File]::Move($temp, $TargetPath)
+            return
+        }
+        try {
+            [IO.File]::Replace($temp, $TargetPath, [NullString]::Value)
+        } catch {
+            # 若绘图软件正加载旧 DLL，Windows 允许重命名已加载 DLL 后再落盘新 DLL，并登记重启后删除旧副本。
+            $stale = Join-Path $dir ('wintab32.aasc-old.' + [guid]::NewGuid().ToString('N') + '.dll')
+            [IO.File]::Move($TargetPath, $stale)
+            Register-DeleteOnReboot $stale
+            [IO.File]::Move($temp, $TargetPath)
+        }
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+function Install-SetupWintabSystem([string]$Source, [string]$Version, [string]$Backup, [hashtable]$State) {
+    $index = [IO.File]::ReadAllText((Join-Path $Source 'installer.json')) | ConvertFrom-Json
+    $dirs = Get-WintabSystemDirs
+    $installed = [Collections.Generic.List[string]]::new()
+    foreach ($arch in @('x64', 'x86')) {
+        $relPath = 'AASC/Tools/WintabBridge/' + $Version + '/' + $arch + '/wintab32.dll'
+        $entry = $index.files | Where-Object { $_.path -eq $relPath } | Select-Object -First 1
+        if (-not $entry) { continue }
+        $sysDir = $dirs[$arch]
+        if (-not $sysDir -or -not [IO.Directory]::Exists($sysDir)) { continue }
+        $srcDll = Join-Path $Source $relPath
+        Assert-StreamerFile $srcDll $entry.sha256
+
+        $targetDll = Join-Path $sysDir 'wintab32.dll'
+        $realDll = Join-Path $sysDir 'wintab32_real.dll'
+        Assert-StreamerPath $targetDll
+        Assert-StreamerPath $realDll
+
+        $record = @{
+            arch = $arch
+            targetDll = $targetDll
+            realDll = $realDll
+            existed = [IO.File]::Exists($targetDll)
+            createdReal = $false
+            backupDll = $null
+        }
+        $State.wintabActions.Add($record)
+
+        if ($record.existed) {
+            $bak = Join-Path $Backup ('wintab32.' + $arch + '.before.dll')
+            [IO.File]::Copy($targetDll, $bak, $true)
+            $record.backupDll = $bak
+            # 若目标原文件不是 AASC 虚拟 DLL（即本机原有 Wacom/绘王等真驱动），自动保留为 wintab32_real.dll 供透传。
+            if (-not (Test-AascWintabDll $targetDll) -and -not [IO.File]::Exists($realDll)) {
+                [IO.File]::Copy($targetDll, $realDll, $false)
+                $record.createdReal = $true
+            }
+        }
+        Replace-SystemWintabDll $targetDll $srcDll
+        if (([IO.File]::GetAttributes($targetDll) -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $targetDll -Algorithm SHA256).Hash -ne $entry.sha256) {
+            throw ('全局 Wintab DLL 校验失败：' + $targetDll)
+        }
+        $installed.Add($targetDll)
+    }
+    return @($installed.ToArray())
+}
+
+function Undo-SetupWintabSystem([hashtable]$State, [Collections.Generic.List[string]]$Errors) {
+    if (-not $State.wintabActions) { return }
+    for ($i = $State.wintabActions.Count - 1; $i -ge 0; $i--) {
+        $rec = $State.wintabActions[$i]
+        try {
+            if ($rec.existed -and $rec.backupDll -and [IO.File]::Exists($rec.backupDll)) {
+                Replace-SystemWintabDll $rec.targetDll $rec.backupDll
+            } elseif (-not $rec.existed -and [IO.File]::Exists($rec.targetDll)) {
+                [IO.File]::Delete($rec.targetDll)
+            }
+            if ($rec.createdReal -and [IO.File]::Exists($rec.realDll)) {
+                [IO.File]::Delete($rec.realDll)
+            }
+        } catch {
+            $Errors.Add('Wintab ' + $rec.targetDll)
+        }
+    }
 }
 
 function Save-SetupData([string]$HomePath, [string]$Backup, [hashtable]$State) {
@@ -184,6 +309,7 @@ function Grant-SetupListeners([hashtable]$State) {
 
 function Undo-SetupData([string]$HomePath, [hashtable]$State) {
     $errors = [Collections.Generic.List[string]]::new()
+    Undo-SetupWintabSystem $State $errors
     foreach ($url in $State.urls) {
         try {
             & "$env:SystemRoot\System32\netsh.exe" http delete urlacl ('url=' + $url) | Out-Null
@@ -231,6 +357,7 @@ function New-SetupState($Plan, [string]$Version, [string]$Hash) {
         created = [Collections.Generic.List[string]]::new()
         directories = [Collections.Generic.List[string]]::new()
         newSettings = [Collections.Generic.List[string]]::new()
+        wintabActions = [Collections.Generic.List[hashtable]]::new()
     }
 }
 
@@ -294,6 +421,8 @@ function Invoke-StreamerSetup {
         $report.stage = 'tools'
         Write-SetupProgress 47 '正在准备配套组件'
         $report.toolFiles = Copy-SetupTools $PSScriptRoot $dataRoot $state
+        Write-SetupProgress 68 '正在部署全局虚拟数位板（Wintab）'
+        $report.wintabInstalled = Install-SetupWintabSystem $PSScriptRoot $bundle.version $BackupRoot $state
         $report.stage = 'data'
         Write-SetupProgress 70 '正在备份和配置插件目录'
         $wasRunning = Stop-SetupHost $exe

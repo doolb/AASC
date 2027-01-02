@@ -9,10 +9,10 @@ const yazl = require('yazl');
 
 const root = path.resolve(__dirname, '..');
 const name = 'VirtualDesktop.Streamer.AASC.Setup.exe';
-const factory = '5add9376b645184500b22336d526230156ef0d7385321b650d36798e5072c080';
+const factory = '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51';
 const original = '1f979dd7eee4ca7112057e511d804eecc5e9ae6e51876e72ddec881de424d1c3';
-// 由 1.34.19.0 原件生成，包含主桌面编码器七项配置通知。旧版摘要仅允许作为升级来源。
-const bootstrap = 'ec7b72833188e7de09e4e5ba52f2adb427861ccd23ab0d0c65e1c7f710e0b608';
+// 由已禁原厂强制更新的 1.34.19.0（8412fb16…）生成，包含插件引导、媒体钩子与主桌面编码器七项配置通知。
+const bootstrap = '095f989c253e3ff948b0c16c41a07535bcd29bcea5c372309bc1fe6d3ee7492c';
 const scripts = ['install-windows.ps1', 'install-data-windows.ps1', 'install-binaries-windows.ps1',
     'host-endpoint.ps1', 'installer-plan.ps1', 'installer-deploy.ps1'];
 // 与 Client.Core 的协议依赖契约一致。仅选择已验证的第三方程序集，不打包 Android 系统库。
@@ -107,6 +107,22 @@ async function publishWorkers(temp, files) {
     for (const file of ['PresentMon.exe', 'PresentMon-LICENSE.txt']) {
         files.push({ ...await checkedFile(path.resolve(root, '../remote-gamepad/tools', file)), path: 'StreamerPlugins/@/features/' + file });
     }
+    // 随一体安装包内置原生虚拟 wintab32.dll（x64 / x86），供安装器自动部署到 System32 / SysWOW64。
+    const wintabOut = path.resolve(root, 'native/wintab-bridge/out');
+    const wintabFiles = [
+        [path.join(wintabOut, 'x64/wintab32.dll'), 'WintabBridge/@/x64/wintab32.dll'],
+        [path.join(wintabOut, 'x86/wintab32.dll'), 'WintabBridge/@/x86/wintab32.dll']
+    ];
+    let needBuildWintab = false;
+    for (const [src] of wintabFiles) {
+        try { await fs.access(src); } catch { needBuildWintab = true; }
+    }
+    if (needBuildWintab) {
+        await run('bash', [path.resolve(root, 'native/wintab-bridge/build.sh')]);
+    }
+    for (const [src, targetPath] of wintabFiles) {
+        files.push({ ...await checkedFile(src), path: targetPath });
+    }
     const version = hash(JSON.stringify(files.map(({ path, sha256 }) => [path, sha256]))).slice(0, 12);
     for (const file of files) file.path = 'AASC/Tools/' + file.path.replace('/@/', '/' + version + '/');
     return version;
@@ -168,7 +184,7 @@ async function main() {
     } });
     const input = process.env.VD_STREAMER_SOURCE || path.resolve(root, '../../../VirtualDesktop_1.34.19.0_dwgx');
     const setup = path.resolve(values.setup || path.join(input, 'VirtualDesktop.Streamer.Setup.exe'));
-    const factoryExe = path.resolve(values['factory-exe'] || path.join(input, 'Virtual Desktop Streamer/VirtualDesktop.Streamer-src.exe'));
+    const factoryExe = path.resolve(values['factory-exe'] || path.join(input, 'Virtual Desktop Streamer/VirtualDesktop.Streamer.exe'));
     const assemblies = path.resolve(values.assemblies || process.env.VD_LAN_ASSEMBLIES || path.join(root, '../virtual-desktop-client/artifacts/android-vendor'));
     const output = path.join(root, 'artifacts/installer');
     await fs.mkdir(output, { recursive: true });

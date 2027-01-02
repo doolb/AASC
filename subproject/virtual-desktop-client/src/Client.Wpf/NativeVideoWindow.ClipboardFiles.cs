@@ -75,7 +75,7 @@ public partial class NativeVideoWindow
 
     private void HandleRemoteClipboardFilesNotice(JsonElement message)
     {
-        if (SmallWindow || !clipboardFileRead) return;
+        if (SuppressClipboardForSmallWindow || !clipboardFileRead) return;
         long seq = message.TryGetProperty("sequence", out var s) && s.TryGetInt64(out long sv) ? sv : 0;
         if (seq > 0 && seq == lastUploadedRemoteClipFileSeq) return;
         var entries = ParseClipboardFileItems(message);
@@ -138,7 +138,7 @@ public partial class NativeVideoWindow
 
     private async Task SyncLocalClipboardFilesToHostAsync(bool manual)
     {
-        if (SmallWindow || !clipboardFileWrite || isWritingLocalClipboard) return;
+        if (SuppressClipboardForSmallWindow || !clipboardFileWrite || isWritingLocalClipboard) return;
         if (!manual && !syncClipboard) return;
         var (files, key, skipReason) = ReadLocalClipboardFiles();
         if (files == null)
@@ -243,7 +243,7 @@ public partial class NativeVideoWindow
 
     private async Task PullRemoteClipboardFilesAsync(bool manual)
     {
-        if (SmallWindow || !clipboardFileRead || isWritingLocalClipboard) return;
+        if (SuppressClipboardForSmallWindow || !clipboardFileRead || isWritingLocalClipboard) return;
         if (!manual && !syncClipboard) return;
         if (!manual && pendingRemoteClipFiles != null &&
             (pendingRemoteClipFiles.Sequence == lastPulledRemoteClipFileSeq ||

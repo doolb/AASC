@@ -22,6 +22,16 @@ internal sealed class VideoSampleQueue : IDisposable
     public long Overflows { get { lock(gate)return overflows; } }
     public int HighWater { get { lock(gate)return highWater; } }
     public int Count { get { lock(gate)return frames.Count; } }
+    private long lastWait;
+    public long LastWaitMs { get { lock(gate)return lastWait; } }
+    private EncodedVideoSample TakeLocked()
+    {
+        var frame=frames.Dequeue();
+        bytes-=frame.Data.LongLength;
+        lastWait=frame.ReceivedTimestamp>0?
+            Math.Max(0,(long)System.Diagnostics.Stopwatch.GetElapsedTime(frame.ReceivedTimestamp).TotalMilliseconds):0;
+        return frame;
+    }
 
     private void ClearLocked()
     {
@@ -52,7 +62,7 @@ internal sealed class VideoSampleQueue : IDisposable
     {
         lock(gate){
             if(closed||frames.Count==0){frame=null!;return false;}
-            frame=frames.Dequeue();bytes-=frame.Data.LongLength;return true;
+            frame=TakeLocked();return true;
         }
     }
 
@@ -67,7 +77,7 @@ internal sealed class VideoSampleQueue : IDisposable
                 while(frames.Count==0&&!closed&&!token.IsCancellationRequested)Monitor.Wait(gate);
                 token.ThrowIfCancellationRequested();
                 if(closed)yield break;
-                frame=frames.Dequeue();bytes-=frame.Data.LongLength;
+                frame=TakeLocked();
             }
             yield return frame;
         }

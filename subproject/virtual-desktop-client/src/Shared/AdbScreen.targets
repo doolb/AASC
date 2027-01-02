@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <VDPhoneRoot>$(MSBuildThisFileDirectory)../../</VDPhoneRoot>
+    <VDPhoneOutput>$(VDPhoneRoot)artifacts/phone-gateway/</VDPhoneOutput>
+  </PropertyGroup>
+  <!-- 缓存命中时二进制的时间可以早于源码。以校验戳判断增量，同时保证缺失任一产物仍会重建。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(VDPhoneOutput)vd-adb-screen.jar" LogicalName="VD.Adb.Screen.jar" />
+    <VDPhoneRequired Include="$(VDPhoneOutput)vd-adb-screen.jar;$(VDPhoneOutput)vd-phone-gateway.jar;$(VDPhoneOutput)scrcpy-server;$(VDPhoneOutput)VD.DexKeyboard.dex;$(VDPhoneOutput)adblib.jar" />
+    <VDPhoneInput Include="@(VDPhoneRequired)" Exclude="@(VDPhoneRequired->Exists())" />
+    <VDPhoneInput Include="$(VDPhoneRoot)tools/PhoneGateway/**/*.java;$(VDPhoneRoot)tools/AdbScreen/*.java;$(VDPhoneRoot)scripts/build-phone-gateway.py;$(VDPhoneRoot)../virtual-desktop-streamer/tools/DexKeyboard/*.java" />
+  </ItemGroup>
+  <Target Name="BuildAdbScreen" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'"
+    Inputs="@(VDPhoneInput)" Outputs="$(VDPhoneOutput)source.sha256">
+    <Exec WorkingDirectory="$(VDPhoneRoot)" Command="npm run build:phone-gateway" />
+  </Target>
+</Project>

@@ -34,7 +34,13 @@ internal sealed class VideoPointerController
     private long downAt;
     private string? swallowed;
     internal Func<MotionEvent,bool>? TabletTouch {get;set;}
+    internal int RotationDegrees {get;set;}
     internal bool Capturing=>locked||requested;
+    private void SendAbsolute(float x,float y,int state)
+    {
+        if(RotationDegrees!=0)VideoRotation.InverseMap(x,y,RotationDegrees,out x,out y);
+        absolute(x,y,state);
+    }
 
     internal VideoPointerController(Activity owner,NativeUi ui,AspectSurfaceView view,FrameLayout area,LinearLayout parent,
         KeyMappingController mapping,Func<bool> active,Func<bool> allowed,Action release,Action<string> note,
@@ -154,7 +160,7 @@ internal sealed class VideoPointerController
         pointX=Math.Clamp((px-left)/w,0,1);pointY=Math.Clamp((py-top)/h,0,1);
         cursor.SetX(px-cursor.LayoutParameters!.Width/2f);cursor.SetY(py-cursor.LayoutParameters!.Height/2f);
         cursor.Visibility=ViewStates.Visible;
-        if(send&&Ready)absolute(pointX,pointY,flags);
+        if(send&&Ready)SendAbsolute(pointX,pointY,flags);
     }
     private void Move(double dx,double dy,int wheel=0)
     {
@@ -189,7 +195,7 @@ internal sealed class VideoPointerController
         if(mode==Mode.Direct){
             pointX=Math.Clamp(x/Math.Max(1,view.Width),0,1);
             pointY=Math.Clamp(y/Math.Max(1,view.Height),0,1);
-            absolute(pointX,pointY,flags);
+            SendAbsolute(pointX,pointY,flags);
             if(wheel!=0)relative(0,0,flags,wheel);
             return true;
         }
@@ -202,7 +208,7 @@ internal sealed class VideoPointerController
     {
         flags=next;
         if(!Ready)return;
-        if(mode==Mode.Direct){absolute(pointX,pointY,flags);return;}
+        if(mode==Mode.Direct){SendAbsolute(pointX,pointY,flags);return;}
         Move(0,0);
     }
     private async void Lift(int id)

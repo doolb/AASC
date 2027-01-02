@@ -33,8 +33,13 @@ internal sealed class PluginRemoteSession : RemoteSession
 {
     private readonly PluginSessionClient client=new();
     private readonly PublicOfficeOptions? publicOffice;
+    internal bool SupportsOfficeRfx => ClientUi.Capability(Capabilities, "officeRfx");
     internal bool SupportsOfficeYuv => ClientUi.Capability(Capabilities, "officeYuv");
+    internal OfficeWire.OfficeMode OfficeMode => SupportsOfficeRfx
+        ? OfficeWire.OfficeMode.ClearRfx
+        : SupportsOfficeYuv ? OfficeWire.OfficeMode.Yuv : OfficeWire.OfficeMode.Legacy;
     internal bool IsPublicOffice => publicOffice != null;
+    internal bool PublicOfficeExtended => !IsPublicOffice || client.OfficeExtendedGateway;
     internal string PublicHost => publicOffice?.HostName ?? "";
     internal FileTransferClient? Files=>client.Files;
     private RtcVideoReceiver? rtc;
@@ -103,7 +108,12 @@ internal sealed class PluginRemoteSession : RemoteSession
         {
             // 独立声音可能在开始播放前已启动。宿主按消息顺序释放后再重开，避免第二次占用。
             if (audio) await client.SendAsync(new { type = "audio.stop" });
-            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier, data = SupportsOfficeYuv ? OfficeWire.YuvExtensions : OfficeWire.Extensions });
+            string extension = OfficeMode switch {
+                OfficeWire.OfficeMode.ClearRfx => OfficeWire.ClearRfxExtensions,
+                OfficeWire.OfficeMode.Yuv => OfficeWire.YuvExtensions,
+                _ => OfficeWire.Extensions
+            };
+            await client.SendAsync(new { type = "office.start", id = request.Id, kind = request.Tier, data = extension });
             await request.Ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellation);
             cancellation.ThrowIfCancellationRequested();
             ActualTransport = "office";

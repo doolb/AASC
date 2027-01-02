@@ -15,6 +15,7 @@ internal static partial class MediaChecks
         string token = new string('e', 64);
         HostConfig config = new HostConfig { Enabled = true, TokenSha256 = Storage.Hash(Encoding.UTF8.GetBytes(token)) };
         await TabletChecks(config,check);
+        await PenChecks(root, config, token, check);
         using FakeBackend backend = new FakeBackend();
         string authConfig = Path.Combine(root, "media-host.json"), authToken = Path.Combine(root, "media-token.txt");
         Storage.Save(authConfig, Storage.Json(config)); Storage.Save(authToken, System.Text.Encoding.UTF8.GetBytes(token));

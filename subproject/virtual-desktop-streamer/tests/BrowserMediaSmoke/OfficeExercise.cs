@@ -63,6 +63,12 @@ internal static partial class OfficeLab
                         }
                         break;
                     case "session.ping": await SignalAsync(socket,new{type="session.pong",id},cancel);break;
+                    case "display.resolution.status":
+                        await SignalAsync(socket,new{type="display.resolution.current",id,data="{\"supported\":true,\"width\":1920,\"height\":1080}"},cancel);break;
+                    case "window.crop":
+                        await SignalAsync(socket,new{type="window.cropped",id},cancel);break;
+                    case "window.resize":
+                        await SignalAsync(socket,new{type="window.resized",id},cancel);break;
                 }
             }
         }
@@ -95,6 +101,9 @@ internal static partial class OfficeLab
         var clipboard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var audio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pong = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resStatus = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var winCrop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var winResize = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Guid id = Guid.NewGuid();
         int fragments=0, pcm=0, width=0, height=0;
         client.Status = Console.WriteLine;
@@ -117,6 +126,9 @@ internal static partial class OfficeLab
                 case "audio.failed": audio.TrySetException(new Exception("办公音频失败"));break;
                 case "session.pong" when msg.TryGetProperty("id",out var v) && v.GetString()=="lab-rtt": pong.TrySetResult();break;
                 case "lab.pointer": pointer.TrySetResult();break;
+                case "display.resolution.current" when msg.TryGetProperty("id",out var v) && v.GetString()=="lab-res": resStatus.TrySetResult();break;
+                case "window.cropped" when msg.TryGetProperty("id",out var v) && v.GetString()=="lab-crop": winCrop.TrySetResult();break;
+                case "window.resized" when msg.TryGetProperty("id",out var v) && v.GetString()=="lab-resize": winResize.TrySetResult();break;
                 case "clipboard.text" when msg.GetProperty("data").GetString()==new string('a',320000):
                     clipboard.TrySetResult();break;
             }
@@ -124,6 +136,7 @@ internal static partial class OfficeLab
         await client.ConnectPublicOfficeAsync(options,cancel);
         long connected=elapsed.ElapsedMilliseconds;
         var path = client.OfficeRoute!;
+        Assert(!lab || client.OfficeExtendedGateway,"新版公网办公网关应宣告 officeExtended");
         Assert(path.TurnTcp == (mode=="tcp") && path.Relayed == (mode!="direct") && (!lab||path.Relayed||path.Mapped>0 && !path.SameHost &&
             (path.Local!="host" || path.Remote!="host")),"候选路径错误");
         await client.SendAsync(new{type="office.start",id=id.ToString("N"),kind="balanced"});
@@ -137,11 +150,14 @@ internal static partial class OfficeLab
         await audio.Task.WaitAsync(TimeSpan.FromSeconds(8),cancel);
         if (lab)
         {
+            await client.SendAsync(new{type="display.resolution.status",id="lab-res"});
+            await client.SendAsync(new{type="window.crop",id="lab-crop"});
+            await client.SendAsync(new{type="window.resize",id="lab-resize",target="win-1",width=800,height=600});
             await client.SendAsync(new{type="clipboard.get"});
             await client.SendAsync(new{type="input.send",kind="MouseMove",x=21,y=38});
             await client.SendAsync(new{type="input.send",kind="MouseDown",code=1});
             await client.SendAsync(new{type="input.send",kind="MouseUp",code=1});
-            await Task.WhenAll(clipboard.Task,pointer.Task).WaitAsync(TimeSpan.FromSeconds(7),cancel);
+            await Task.WhenAll(clipboard.Task,pointer.Task,resStatus.Task,winCrop.Task,winResize.Task).WaitAsync(TimeSpan.FromSeconds(7),cancel);
         }
         Console.WriteLine($"office {(lab?"lab":"Windows")} {path.Local}/{path.Remote} mapped={path.Mapped} connect={connected}ms first={first}ms rtt={rtt:F1}ms {width}x{height} parts={fragments} pcm={pcm} received={client.BytesReceived}");
         if (revoke!=null)

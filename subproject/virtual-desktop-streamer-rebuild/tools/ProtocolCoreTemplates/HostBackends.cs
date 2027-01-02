@@ -259,12 +259,16 @@ public readonly record struct DesktopProfile(int FramesPerSecond, int BitrateKbp
 public interface IOriginalDesktopCaptureBackend : IDesktopCaptureBackend
 {
     void Configure(DesktopProfile profile);
+    /// <summary>向支持运行期按需关键帧的采集后端（如 Linux vd-vaapi-capture）发送即时 IDR 请求，无需重启进程。</summary>
+    void RequestKeyFrame() { }
 }
 
 public interface IOriginalInputBackend : IInputInjectionBackend
 {
     int Feedback { get; }
     void SelectDisplay(DisplayDescriptor display);
+    /// <summary>Linux 切换 X11 DISPLAY 后热重建 XTEST 输入后端，保留既有接口默认空实现以兼容单会话平台。</summary>
+    void ReloadDisplay() { }
     void ReleaseGamepad();
     void ReleaseAll();
     Task<byte[]> ReadClipboardAsync(bool image, CancellationToken cancellationToken);

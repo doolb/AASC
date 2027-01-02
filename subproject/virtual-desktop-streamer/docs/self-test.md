@@ -1,5 +1,27 @@
 # 自测
 
+## 2027-01-01 · 慢速 ADB 与多屏切换复核
+
+双屏同时退出时，若等到最后才逐个撤销转发，慢速 `adb forward --list` 会使查看端等不到关闭确认。现按 [scrcpy 4.1 的连接顺序](https://github.com/Genymobile/scrcpy/blob/v4.1/app/src/server.c#L641-L685)，在每个目标需要的连接全部建立、设备头读取成功后，核验设备、端口及本轮 socket，立即移除相应的监听。既有数据连接保留，异常启动或提前撤销失败由最终释放补偿。关闭确认仍要求输入、进程、端口与本轮文件清理完成，未放宽 8 秒时限。
+
+在客户端运行 `npm run test:native-desktop -- --stress`。`phone-slow-release` 对每个映射的前两次归属查询各等待 1.9 秒后报错。修改前复现关闭超时并残留一个尚未释放的映射。修复后确认两路监听都在出图时移除，主屏和预览仍可解码，完整测试连续切换 20 次，用到 40 个不同编码器实例，均完成退出。Linux x64 打包后的 `LinuxUnifiedHost --native` 与包内 `browser/BrowserMedia.dll` 再次通过本地管理和慢响应测试。
+
+<a id="native-targets"></a>
+## 2027-01-01 · VNC、RDP 与手机原流网关
+
+共享的显示器解析、输入路由和媒体流还由 `virtual-desktop-client` 的 `npm run test:phone-lan` 在两个隔离私网地址间验证。Note 8 本机网关在机主现场确认调试授权后，通过 DeX 专用色块、点击和 A 键回执。Linux 网关另测双路和系统鼠标校准。测试条件、未覆盖的硬件及实机清理见[验收记录](../../virtual-desktop-client/docs/self-test.md#native-desktop-20270101)。
+从 `virtual-desktop-client` 目录运行 `npm run test:native-desktop -- --stress`。可设置 `VD_TEST_FREERDP_SOURCE` 指向构建 RDP 使用的 FreeRDP 3.35.1 源目录，以启用带 NLA 的临时测试服务器。该命令只使用回环网关、独立的 Xvnc、测试账号及合成手机。实机验收须另获机主同意。
+
+| 路径 | 本轮核验 |
+|---|---|
+| 目标与身份 | 未授权指纹、越权目标、错误证书和撤权均关闭相应通道。无 DISPLAY 的本地命令可登记、查指纹、检查显示元数据、只停止指定会话或移除目标。 |
+| VNC | VncAuth 回环、TLSVnc、X509Vnc 都通过临时网关取得实际帧，鼠标、按键、UTF-8 文本两个方向一致。对未知证书和错误主机名有负例。 |
+| RDP | FreeRDP Sample 的登录、实际画面与输入通过，验证拒绝错误指纹、未知证书和要求 NLA 时对端只提供 TLS。未使用企业域账号。 |
+| 手机 | 合成设备检查 SDK、UHID、DeX 定位和键盘、旋转、失焦、物理路由变化、预览终止及 20 次交替切换，40 个独立上游实例。 |
+| 真实设备 | Android 9 的 Note 8 以 scrcpy-server 4.1 同时解码主画面 1280×720 和预览 1024×498，计 127 帧和 11 帧，媒体合计 1,407,122 字节。专用页验证定位点击、校准后相对鼠标和两种组合的 DeX 键盘回执。没有保存个人画面。 |
+
+另运行 `npm run test:native-relay`。使用临时证书、一次性本地目录、隔离 Linux 网络命名空间与虚拟路由，核验局域网加目录授权、反向信令、双 NAT 直达、TURN/UDP 和 TURN/TCP。TCP 用本轮专属 coturn，在 `AASC_TURNSERVER` 指定。每条路径各核对 65,539 字节回显。公网运营商线路、实体 Windows 服务器和 Android 11 以上系统音频未在本轮实测。
+
 <a id="remote-taskbar"></a>
 ## 2026-12-30 · Windows 远程任务栏自动隐藏
 

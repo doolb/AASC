@@ -169,3 +169,26 @@ Unix物理路径 = realpath 已存在目录 → 读取结果并释放系统缓�
 HostMediaHub.Touch → 同一 inputGate 先核对 owner → 仅本次触点新取得的占用可随手势结束归还
 ReleaseInput / Revoke / Close → 取消当前触点并释放后端，普通键盘占用不因另一会话取消而释放
 ```
+
+## 2026-12-28 重编译宿主元数据桥接（VendorMetadataResolver）
+
+```text
+函数 VendorMetadataResolver.TryCreate(vendorAssembly):
+    校验 vendorAssembly 名称 == "VirtualDesktop.Streamer" 且版本 == 1.34.19.0
+    分支 1（原版 IL 补丁 EXE）:
+        若 vendorAssembly.ManifestModule.ModuleVersionId == 6dea84b4-ba87-49a9-9c29-1ffaa8932b17:
+            返回直通解析器（沿用 module.ResolveType / ResolveField / ResolveMethod / assembly.GetType，100% 零回归）
+    分支 2（重编译 C# 宿主 EXE）:
+        若 vendorAssembly.GetType("Aasc.Streamer.RebuildMetadataV1") != null:
+            绑定其静态查表委托：
+                ResolveTypeByToken(int) -> Type
+                ResolveFieldByToken(int) -> FieldInfo
+                ResolveMethodByToken(int) -> MethodInfo
+                ResolveTypeByOriginalName(string) -> Type
+                ResolveMethodByOriginalName(Type, string) -> MethodInfo
+            返回桥接解析器
+    其余未知构建返回 null（拒绝绑定）
+
+NativeMediaBackend / NativeEncoderBridge / NativeEncoderConfiguration:
+    全部统一经 VendorMetadataResolver 获取宿主类型、字段、方法与原版混淆符号，移除裸 ModuleVersionId 写死判断
+```

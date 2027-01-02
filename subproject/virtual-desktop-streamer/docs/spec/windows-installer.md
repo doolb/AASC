@@ -18,14 +18,13 @@ install-windows.ps1 读取 Mode、AascDataRoot、PluginHome、InstallDirectory
 ```text
 构建单文件
     核对固定版本原包的摘要与身份
-    PatchEngine.Patch 只允许旧版已审计输入和从 1.34.19.0 原包提取的 5add9376… 原件
+    PatchEngine.Patch 只允许已审计的 8412fb16…（已禁原厂强制更新）和原版 5add9376…
     记录实际输入摘要，写完后重新核对原件不变，保留现有方法与元数据校验
-    新的一体包选用原件生成的插件引导，保留厂商服务和驱动文件
-    输入原件 5add9376… → 生成含七项编码器配置转发的媒体代理 → 实际输出与固定的新摘要一致才允许封装
+    新的一体包以 8412fb16… 为基础生成插件引导与七项编码器配置转发 → 实际输出与固定摘要 095f989c… 一致才允许封装；全新安装时先由原版 1.34.19.0 安装程序部署服务和驱动，再覆盖为 095f989c…
     旧引导的摘要只参与已装版本识别，禁止作为新包输出
     使用与原版匹配的插件引导副本，验证插件清单与 Host、SDK、插件 DLL、配套运行文件的实际摘要
     按明确的文件清单封装原包、脚本、插件和工作组件，排除运行数据、令牌、旧版本和调试产物
-    AASC/Tools ← BrowserMedia（含 core）与 StreamerPlugins（含 features、assemblies）
+    AASC/Tools ← BrowserMedia（含 core）、StreamerPlugins（含 features、assemblies）与 WintabBridge（x64/x86 wintab32.dll）
     AASC/VirtualDesktopStreamer/plugins ← plugin-dashboard.dll 与 remote-gamepad.dll
     不封装 VDClient 或 VDClientWebView → 一体包无客户端种子，旧数据脚本的 VDClient 复制数为 0
     将压缩包和其 SHA-256 嵌入 Windows 向导，逐项复核成品
@@ -71,13 +70,17 @@ setup 模式
     按宿主监听规则计算本机验证地址与 HTTP URL，限制为回环、明确允许的私有 IPv4 或 0.0.0.0
     只为启用的入口补监听权限。检查服务和媒体端口不冲突，完整插件包仍按原 current.json 版本启动
     原 Tools 仅识别有效本地受管组件，检查 Tools 与 EXE、Data 目录不包含彼此
-    输出摘要必须为 ec7b7283…，原件 5add9376… 允许加插件，目标已是新版时复用 EXE
-    已装 d0004366… 或 8504486e… → upgrade → 备份并替换 EXE，不运行原版安装程序
+    输出摘要必须为 095f989c…，原件 5add9376… 允许加插件，目标已是新版时复用 EXE
+    已装 d0004366…、8504486e…、ec7b7283… 或 8412fb16… → upgrade → 备份并替换 EXE，不运行原版安装程序
     其他已装摘要 → 停止且不覆盖。部署前再次核对当前 EXE 与预检一致
-    含 EXE 的一体安装 → 复查动作只能是加插件或升级，独立校验清单输入为原件、输出为包内新版
+    含 EXE 的一体安装 → 复查动作只能是加插件或升级，独立校验清单输入为 8412fb16…、输出为包内新版 095f989c…
     备份旧 EXE → 验证备份摘要与预检一致 → 写入 → 复核目标摘要，启动失败恢复并验证旧 EXE
     独立 binaries 模式仍沿用其原有输入和清单校验
-    备份配置和环境，分版本放置 BrowserMedia、Client.Core、PluginFeatures、原协议依赖
+    备份配置和环境，分版本放置 BrowserMedia、Client.Core、PluginFeatures、原协议依赖与 WintabBridge
+    全局安装 WintabBridge（System32\wintab32.dll 与 SysWOW64\wintab32.dll）：
+        检查目标目录与文件无重解析点；若原 wintab32.dll 存在且不含 "AASC_VIRTUAL_WINTAB_V1" 标记，先备份为同目录 wintab32_real.dll 供本机真板透传
+        若原 DLL 被运行中绘图软件占用，重命名为同目录 .aasc-old.<guid> 并登记重启删除后再原子落盘新 DLL，复核 SHA-256
+        失败回滚按逆序恢复备份的 wintab32.dll 并清理本次新建的 wintab32_real.dll 与 wintab32.dll
     新建配置时生成随机令牌，已有配置仅对齐受管运行路径，保留自定义字段
     按当前监听配置保留或补充本用户 HTTP 监听权限，局域网规则限制为 LocalSubnet
     用同目录临时文件替换受管配置和二进制，保留实际已有内容备份，重试不复制用户凭据

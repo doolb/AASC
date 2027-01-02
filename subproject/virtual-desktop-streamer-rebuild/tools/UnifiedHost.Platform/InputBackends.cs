@@ -128,7 +128,7 @@ internal sealed class OriginalInputState(Action<RemoteRequest> send)
 public class PlatformInputInjectionBackend : IOriginalInputBackend
 {
     private readonly object sync = new();
-    private readonly DesktopInput device;
+    private DesktopInput device;
     private readonly DesktopClipboard? clipboard;
     private readonly OriginalInputState decoder;
     private readonly Action<string> report;
@@ -165,6 +165,26 @@ public class PlatformInputInjectionBackend : IOriginalInputBackend
             if (screen == next) return;
             ReleaseAll();
             device.SelectScreen(screen = next);
+        }
+    }
+
+    /// <summary>切换 Linux X11 DISPLAY 后在锁内安全释放旧按键并按新 DISPLAY 重建 XTEST 与 uinput 输入设备。</summary>
+    public void ReloadDisplay()
+    {
+        lock (sync)
+        {
+            if (closed) return;
+            ReleaseAll();
+            DesktopScreen[] screens = DesktopScreen.List();
+            if (screens.Length == 0) return;
+            DesktopScreen next = screens[0];
+            DesktopInput? reopened = DesktopInput.TryOpen(next);
+            if (reopened == null) return;
+            device.Dispose();
+            device = reopened;
+            screen = next;
+            gamepadBlocked = false;
+            report($"input reloaded display={X11Connection.TryReadCurrentDisplay() ?? "default"} gamepad={device.GamepadAvailable} rumble={device.Rumble}");
         }
     }
 

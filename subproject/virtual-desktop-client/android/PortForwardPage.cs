@@ -24,7 +24,7 @@ internal sealed class PortForwardPage
     private readonly TextView statusView, routeView, titleView, ruleNotice;
     private readonly Button connectBtn, disconnectBtn, choosePublic;
     private readonly EditText nameInput, localPortInput, remoteHostInput, remotePortInput;
-    private readonly Switch udpSwitch, bindAllSwitch;
+    private readonly Switch reverseSwitch, udpSwitch, bindAllSwitch;
     private readonly LinearLayout rulesBox, lanForm, offline;
     private EditText lanAddress = null!, lanPort = null!, lanPin = null!, lanHost = null!;
     private Switch lanUseDirectory = null!;
@@ -73,15 +73,18 @@ internal sealed class PortForwardPage
         listCard.AddView(rulesBox);
         LinearLayout addCard = ui.Section(listCard, "添加规则", rules.Count == 0);
         nameInput = ui.Field(addCard, "备注名称（可选）");
+        reverseSwitch = new Switch(owner) { Text = "反向转发（本地 → 远端监听）" };
+        reverseSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
+        addCard.AddView(reverseSwitch);
         udpSwitch = new Switch(owner) { Text = "使用 UDP（默认 TCP）" };
         udpSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
         addCard.AddView(udpSwitch);
-        localPortInput = ui.Field(addCard, "手机监听端口（1024–65535）", "18080");
-        bindAllSwitch = new Switch(owner) { Text = "允许局域网访问（默认仅本机）" };
+        localPortInput = ui.Field(addCard, "本地端口（正向监听 / 反向目标）", "18080");
+        bindAllSwitch = new Switch(owner) { Text = "允许局域网访问监听端口（默认仅本机）" };
         bindAllSwitch.SetTextColor(Color.ParseColor(ClientUi.Ink));
         addCard.AddView(bindAllSwitch);
-        remoteHostInput = ui.Field(addCard, "目标 IP（宿主回环或局域网私网）", "127.0.0.1");
-        remotePortInput = ui.Field(addCard, "目标端口（1–65535）", "80");
+        remoteHostInput = ui.Field(addCard, "目标 IP（正向远端 / 反向本地）", "127.0.0.1");
+        remotePortInput = ui.Field(addCard, "远端端口（正向目标 / 反向监听）", "80");
         localPortInput.InputType = remotePortInput.InputType = global::Android.Text.InputTypes.ClassNumber;
         addCard.AddView(ui.Button("保存并启用", AddRule, true));
         ruleNotice = ui.Text("", 13, "#52637C");
@@ -142,15 +145,25 @@ internal sealed class PortForwardPage
         try
         {
             string proto = udpSwitch.Checked ? "udp" : "tcp";
+            bool reverse = reverseSwitch.Checked;
+            string direction = reverse ? "reverse" : "forward";
             if (!int.TryParse(localPortInput.Text?.Trim(), out int localPort))
-                throw new ArgumentException("请填写有效的本地端口（1024–65535）");
+                throw new ArgumentException(reverse ? "请填写有效的本地目标端口（1–65535）" : "请填写有效的本地监听端口（1024–65535）");
             if (!int.TryParse(remotePortInput.Text?.Trim(), out int remotePort))
-                throw new ArgumentException("请填写有效的远端端口（1–65535）");
-            if (rules.Any(r => r.Protocol == proto && r.LocalPort == localPort))
-                throw new ArgumentException($"已存在相同协议与本地端口的规则（{proto.ToUpperInvariant()} {localPort}）");
+                throw new ArgumentException(reverse ? "请填写有效的远端监听端口（1024–65535）" : "请填写有效的远端目标端口（1–65535）");
+            if (reverse)
+            {
+                if (rules.Any(r => r.IsReverse && r.Protocol == proto && r.RemotePort == remotePort))
+                    throw new ArgumentException($"已存在相同协议与远端监听端口的反向规则（{proto.ToUpperInvariant()} {remotePort}）");
+            }
+            else
+            {
+                if (rules.Any(r => !r.IsReverse && r.Protocol == proto && r.LocalPort == localPort))
+                    throw new ArgumentException($"已存在相同协议与本地端口的规则（{proto.ToUpperInvariant()} {localPort}）");
+            }
             var rule = PortForwardRule.Normalize(new PortForwardRule(
                 "", nameInput.Text ?? "", proto, localPort, bindAllSwitch.Checked,
-                remoteHostInput.Text ?? "", remotePort, Enabled: true));
+                remoteHostInput.Text ?? "", remotePort, Enabled: true, Direction: direction));
             if (rules.Count >= 32) throw new ArgumentException("每台控制端最多保存 32 条规则");
             SaveRules([.. rules, rule], "已添加规则 · " + rule.Summary);
             if (rules.Contains(rule)) nameInput.Text = "";

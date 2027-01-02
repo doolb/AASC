@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.aasc.vd.inputcheck">
+  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+  <application android:label="VD 输入验收" android:debuggable="true" android:allowBackup="false"
+      android:resizeableActivity="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+    <activity android:name=".Probe" android:exported="true" android:excludeFromRecents="true"
+        android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|screenLayout|smallestScreenSize" />
+  </application>
+</manifest>

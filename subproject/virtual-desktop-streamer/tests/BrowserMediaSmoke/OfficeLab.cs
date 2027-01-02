@@ -35,6 +35,12 @@ internal static partial class OfficeLab
         check(Rejected(Control, Bytes(new { type="session.authenticate" })) && Rejected(Control, Bytes(new { type="video.start" })) &&
             Rejected(Control, Bytes(new { type="rtc.original.offer" })) &&
             Rejected(Control, Bytes(new { type="config.set", scope="host.auth" })), "办公网关拒绝切换媒体、管理和重复认证");
+        check(!Rejected(Control, Bytes(new { type="display.resolution.status", id="r1" })) &&
+            !Rejected(Control, Bytes(new { type="display.resolution.match", id="r2", width=1920, height=1080 })) &&
+            !Rejected(Control, Bytes(new { type="display.resolution.restore", id="r3" })) &&
+            !Rejected(Control, Bytes(new { type="window.crop", id="w1" })) &&
+            !Rejected(Control, Bytes(new { type="window.resize", id="w2", target="t1", width=800, height=600 })),
+            "办公网关放行远程分辨率匹配与单窗口裁剪/缩放命令");
         byte[] files = Bytes(new { type="file.list" });
         check(OfficeClientSocket.SelectLane(files)==BulkText && Rejected(Control, files) &&
             Rejected(BulkBinary, [5,1]) && !Rejected(BulkBinary,[4,1]), "批量数据保持可靠且不可伪装画面");

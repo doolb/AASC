@@ -1,5 +1,19 @@
 # 待处理
 
+- 待实机验收最新已发布版本（Windows WPF `00cd6b67ed3f`、Android `0.13.7 / v21` 已覆盖安装 Note 8、Windows Streamer 一体安装器 `4ccc08be2e80`、Linux 宿主已编译与同步待重启生效）：① 公网纯 UDP（关闭 TURN）下通过双栈 IPv6+IPv4 QUIC 直连原协议、仅端口转发及 Note 8 手机 ADB 公网转发，核对状态栏显示 `IPv6 · QUIC`；② 在 WPF 与 Android 转发页添加「本地 → 远端」TCP 与 UDP 反向规则，核对宿主机访问控制端本机服务及停用后端口释放。
+
+- 待实机复核 `.NET 4.7` VNC 轻量版 `0.1.1`（修复连接画面闪烁）：在 Windows 实机从 `0.1.0` 点击「检查更新」原地升级至 `0.1.1` 并复核长时间操作无闪烁，同时复核 Windows `bce58d1db774` 工作台内 VNC/RDP/scrcpy 切换与跨窗口剪贴板同步/敏感文本弹窗。
+
+- 待机主现场核对首次系统授权。在专用页分别验证 WPF 和 Android 自有密钥首次连接已启用传统 TCP 调试的真机，以及取消、重新连接和退出清理。参见[本次验收边界](self-test.md#native-release-20270102)。
+- 待复核统一入口旧检查。办公切屏使用 `desktop.monitor` 与 `desktop.displays`，命中 `scripts/test-unified-entry.cjs` 的禁用项。需同时验证办公切屏可用和已下线的独立桌面入口不会被带回。
+
+- 待跨平台实机复核。在原生 Windows 和实际域策略下检查 RDP 的凭据、证书链与 NLA，验证 WPF 手机双路硬解及同一台 Windows 上的 UnicodeText 剪贴板。参见[原生设备验收](self-test.md#native-desktop-20270101)。
+- 待硬件复核。在机主授权且支持系统音频捕获的 Android 11 及以上设备上验证 scrcpy 的可选 Opus 音频、跨屏焦点变化和持续双路播放。参见[手机多屏](design/scrcpy-forward.md)。
+
+- 待实机联验：在安装有真实 Wintab 数位板驱动的 Windows 客户端上实测 `Client.Wpf` Wintab 采集、鼠标去重、快捷键透传及单窗口融合坐标映射。
+
+- 待实机复核：WPF `6b4bd95274ea`（RemoteApp 开关即进前台小窗、`[计算机名首字]` 前缀、任务栏原位排序锚定、关窗最小化不退大屏、公网办公防断线兼容与远程分辨率匹配）与 Android `0.10 (v10)`（`ClearCodec + RemoteFX`）已发布至备份目录、局域网与外网，待用户在 Windows 实机增量更新并复测日常公网办公与 RemoteApp 体验。
+
 - 可选分机复核。用两台原生 Windows 通过 Alt+Tab 连续切换不同进程的远程应用，检查原协议和插件的音画、键鼠与重连。核对本机用户切离时没有迟到的激活，并确认自动隐藏仅影响远程电脑的任务栏。[现场步骤](self-test.md#window-fusion)
 
 - 待在 Windows 实机会话和 Android 公网隧道切换原协议码率与帧率，核对无需重连、低速统计和三种线路重连回填。

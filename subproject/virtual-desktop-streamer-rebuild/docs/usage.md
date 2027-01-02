@@ -1,5 +1,9 @@
 # .NET 10 统一宿主
 
+## 原生设备管理
+
+使用 `LinuxUnifiedHost --native --help`。宿主先定位同包的 `browser/BrowserMedia`，不创建 X11 会话或请求插件账号。管理流程、端口和授权参数与 [BrowserMedia 使用说明](../../virtual-desktop-streamer/docs/usage.md#指定目标网关) 一致。只在本机运行命令，保持配置文件及私钥目录私有。使用 `--native list 目录` 查看目标和会话，`--native inspect 目录 手机ID` 只读检查显示器，`--native stop 目录 会话ID` 结束本轮。网页及办公注册原有操作保持不变。
+
 [结构和端口](design/unified-host.md) · [会话伪代码](spec/unified-host.md) · [实测记录](self-test.md) · [旧版恢复步骤](usage/windows-streamer-rebuild.md)
 
 ## 准备

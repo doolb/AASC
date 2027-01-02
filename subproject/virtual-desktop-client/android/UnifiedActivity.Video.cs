@@ -12,7 +12,8 @@ public sealed partial class UnifiedActivity
     private PluginVideoPlayback? pluginPlayback;
     private VideoOptionsPanel videoOptions=null!;
     private TextView pluginVideoStatus=null!;
-    private Button pluginStart=null!,pluginStop=null!;
+    private Button pluginStart=null!,pluginStop=null!,pluginRotate=null!;
+    private int pluginRotation;
     private SurfaceLifetime? surfaceLifetime;
     private bool pluginVideoBusy;
     private string? pluginVideoId;
@@ -30,7 +31,16 @@ public sealed partial class UnifiedActivity
         BuildOfficeControls(parent);
         pluginStart=ui.Button("开始插件视频",async()=>{try{await StartPluginVideoAsync();}catch(Exception error){pluginVideoStatus.Text=error.Message;}},true);
         pluginStop=ui.Button("停止插件视频",()=>_=StopPluginVideoAsync());pluginStop.Enabled=false;
-        ui.Actions(parent,pluginStart,pluginStop);
+        pluginRotate=ui.Button("旋转 90°",RotatePluginVideo);
+        ui.Actions(parent,pluginStart,pluginStop,pluginRotate);
+    }
+    private void RotatePluginVideo()
+    {
+        pluginRotation=(pluginRotation+90)%360;
+        pluginRotate.Text=pluginRotation==0?"旋转 90°":$"旋转 {pluginRotation}°";
+        pluginSurface.SetRotationDegrees(pluginRotation);
+        pluginPlayback?.SetRotation(pluginRotation);
+        if(videoPointer!=null)videoPointer.RotationDegrees=pluginRotation;
     }
     private async Task StartPluginVideoAsync()
     {await pluginMediaGate.WaitAsync();try{await StartPluginVideoCoreAsync();}finally{pluginMediaGate.Release();}}
@@ -45,6 +55,7 @@ public sealed partial class UnifiedActivity
             if(officeActive){await StartOfficeAsync(current,target);return;}
             PluginVideoPlayback? player=null;
             player=new PluginVideoPlayback(target,(w,h)=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginSurface.SetVideoSize(w,h);}),text=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))pluginVideoStatus.Text=text;}),error=>RunOnUiThread(()=>{if(ReferenceEquals(pluginPlayback,player))_=ReportVideoFailureAsync(current,player!,error);}));
+            player.SetRotation(pluginRotation);
 #if VD_TEST_PROFILE
             player.StampOutput=idleTest&&stampOutput;
 #endif
@@ -68,7 +79,7 @@ public sealed partial class UnifiedActivity
     private async Task StopPluginVideoCoreAsync(bool notify=true)
     {
         if(smallWindow?.Active==true){smallWindow.Exit();if(IsInPictureInPictureMode)Finish();}
-        annotations?.SetDrawing(false,true);Release();ResetTablet(true);videoPointer?.Reset(true);pluginSurface.ScaleX=pluginSurface.ScaleY=1;pluginSurface.TranslationX=pluginSurface.TranslationY=0;
+        annotations?.SetDrawing(false,true);Release();ResetTablet(true);videoPointer?.Reset(true);pluginRotation=0;pluginRotate.Text="旋转 90°";pluginSurface.SetRotationDegrees(0);if(videoPointer!=null)videoPointer.RotationDegrees=0;pluginSurface.ScaleX=pluginSurface.ScaleY=1;pluginSurface.TranslationX=pluginSurface.TranslationY=0;
         IAsyncDisposable? player=(IAsyncDisposable?)pluginPlayback??officePlayback;
         pluginPlayback=null;officePlayback=null;handle?.SetActive(false);pluginVideoId=null;pluginStop.Enabled=false;
         if(officeActive&&!IsDestroyed){pluginStart.Visibility=ViewStates.Visible;pluginStop.Visibility=ViewStates.Gone;}

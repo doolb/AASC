@@ -1,5 +1,28 @@
 # 使用说明
 
+## 指定目标网关
+
+若发送手机已开启本机 TCP ADB，可直接使用[手机自带网关](../../virtual-desktop-client/docs/usage.md#手机自带网关直接选内屏或-dex)。这种方式由手机主动启动，无需运行下方的网关命令。
+本机运行 `BrowserMedia --native --help`。Linux 也可用 `LinuxUnifiedHost --native` 执行相同命令。机主在本地运行，端口示例为 38443。独立的目标网关不依赖 X11、办公令牌或原版桌面客户端。
+
+```sh
+cfg="$HOME/.config/vd-native"
+BrowserMedia --native init "$cfg"
+BrowserMedia --native add "$cfg" x1 桌面 vnc 127.0.0.1 5901
+BrowserMedia --native add "$cfg" work 办公机 rdp 192.168.1.20 3389
+BrowserMedia --native add "$cfg" phone 手机 scrcpy "$SERIAL" /usr/bin/adb /usr/share/scrcpy/scrcpy-server phone,dex sdk,keyboard,mouse,dexMouse,dexKeyboard,preview
+BrowserMedia --native inspect "$cfg" phone
+BrowserMedia --native allow "$cfg" phone "$CLIENT_SHA256"
+BrowserMedia --native pin "$cfg"
+BrowserMedia --native run "$cfg" 192.168.1.39 38443
+```
+
+按需选择 add 命令，私网地址与端口替换为实际值。init 只运行一次，使用新的私有目录。`SERIAL` 指获得机主信任且连接到该网关的具体 ADB 设备。仅观看时省略最后一个能力参数。角色允许 `phone,dex,external` 的子集。`sdk` 表示可选触控，`keyboard` 依赖 SDK。`mouse` 表示系统鼠标，`uhidKeyboard` 依赖它且由设备能力限制。`dexMouse` 依赖机主预置且摘要一致的 DexMouse。`dexKeyboard` 要求打包网关内含三星适配器及已允许的相应鼠标模式。`preview` 与 `audio` 单独授权。命令中的手机权限示例是控制模式，若仅需要只读应去掉对应参数。
+
+每个目标均须单独 allow。`CLIENT_SHA256` 取自客户端所选线路的本机指纹，手机与电脑的控制端证书各不相同。客户端填写 pin 输出，打开专用线路后只可见已授权目标。`list 目录` 在机主本地查看目标和活动会话，`stop 目录 会话ID` 只断开本次。`revoke 目录 目标ID 控制端指纹` 收回后续授权。`remove 目录 目标ID` 取消登记。配置改变会使旧会话失效，新加入的证书需要重启独立 run 以更新 TLS 准入名单。只读 inspect 不推送程序、采集画面或注入输入。原协议网关可显式指定 `VD_NATIVE_TARGETS` 的绝对配置路径，有手机时同一网关不开放通用转发。
+
+开发环境先用 `npm run build:dex-keyboard` 生成可选的三星按键组件，再执行 `npm run build:browser-media`。没有组件时不可登记 dexKeyboard。正式使用保护好整个目录，不共享私钥、密码或登记文件。详见[设计](design/native-targets.md)。
+
 <a id="public-office"></a>
 ## Windows 公网办公部署
 

@@ -25,6 +25,7 @@ type settings struct {
 	URL        string
 	Username   string
 	Credential string
+	Mode       string
 }
 
 type description struct {
@@ -237,13 +238,21 @@ func selected(a *ice.Agent, mapped int, relay bool) ([]byte, error) {
 		SameHost: local.Address() == remote.Address() && !relayed && local.Type() == ice.CandidateTypeHost && remote.Type() == ice.CandidateTypeHost, Mapped: mapped})
 }
 
-func establish(ctx context.Context, t *quic.Transport, path packetPath, tlsConf *tls.Config, server bool) (*quic.Conn, error) {
+func establish(ctx context.Context, t *quic.Transport, path packetPath, tlsConf *tls.Config, server bool, tunnel bool) (*quic.Conn, error) {
 	cfg := &quic.Config{
 		EnableDatagrams: true, MaxIncomingStreams: -1, MaxIncomingUniStreams: 3,
 		DisablePathMTUDiscovery: true, InitialPacketSize: 1200, KeepAlivePeriod: 3 * time.Second,
 		MaxIdleTimeout: 15 * time.Second, HandshakeIdleTimeout: 5 * time.Second,
 		InitialStreamReceiveWindow: 512 * 1024, MaxStreamReceiveWindow: 8 * 1024 * 1024,
 		InitialConnectionReceiveWindow: 2 * 1024 * 1024, MaxConnectionReceiveWindow: 16 * 1024 * 1024,
+	}
+	if tunnel {
+		// 通用多路隧道模式开放 8 条独立单向 QUIC 流，避免视频/转发/控制之间互相队头阻塞。
+		cfg.MaxIncomingUniStreams = 16
+		cfg.InitialStreamReceiveWindow = 1024 * 1024
+		cfg.MaxStreamReceiveWindow = 16 * 1024 * 1024
+		cfg.InitialConnectionReceiveWindow = 2 * 1024 * 1024
+		cfg.MaxConnectionReceiveWindow = 32 * 1024 * 1024
 	}
 	if !server {
 		return t.Dial(ctx, path.peer, tlsConf, cfg)

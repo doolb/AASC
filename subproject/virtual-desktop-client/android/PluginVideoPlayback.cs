@@ -23,18 +23,29 @@ internal sealed class PluginVideoPlayback : IAsyncDisposable
     private readonly VideoStartup startup=new();
     private long frames,reportedDrops;
     internal long Submitted=>Interlocked.Read(ref frames);
-#if VD_TEST_PROFILE
     internal long Skipped=>queue.Dropped;
+    internal long LastWaitMs=>queue.LastWaitMs;
+#if VD_TEST_PROFILE
     internal string RenderDiagnosis=>rendering.Diagnosis;
     internal bool StampOutput {get;set;}
 #endif
     private int notified;
-    private int width,height,disposed;
+    private int width,height,disposed,configuredRotation;
+    private volatile int requestedRotation;
+    private EncodedVideoSample? lastKeyFrame;
     private string codec="";
+    internal void SetRotation(int degrees) => requestedRotation = VideoRotation.Normalize(degrees);
     public PluginVideoPlayback(Surface surface,Action<int,int> size,Action<string> report,Action<Exception> failed)
     {
         this.surface=surface;this.size=size;this.report=report;this.failed=failed;
         startup.Start();reader.SampleReady+=queue.Add;worker=Task.Run(RunAsync);
+    }
+    // scrcpy 已在共享层完成分帧和参数集拼接。保持独立输入，避免经过 fMP4 解析器。
+    internal void FeedSample(EncodedVideoSample sample)
+    {
+        if(stop.IsCancellationRequested||Volatile.Read(ref notified)!=0)return;
+        startup.Data();
+        queue.Add(sample);
     }
     public void Feed(ReadOnlyMemory<byte> bytes)
     {
@@ -67,19 +78,29 @@ internal sealed class PluginVideoPlayback : IAsyncDisposable
     private void Decode(EncodedVideoSample sample)
     {
         stop.Token.ThrowIfCancellationRequested();
-        if(decoder==null||width!=sample.Width||height!=sample.Height){
-            if(!sample.KeyFrame)throw new IOException("新视频缺少起始关键帧");
-            ReleaseDecoder();width=sample.Width;height=sample.Height;
+        if(sample.KeyFrame)lastKeyFrame=sample;
+        int wantRotation=requestedRotation;
+        if(decoder==null||width!=sample.Width||height!=sample.Height||configuredRotation!=wantRotation){
+            bool reconfigOnly=decoder!=null&&width==sample.Width&&height==sample.Height&&configuredRotation!=wantRotation;
+            if(!sample.KeyFrame&&!reconfigOnly)throw new IOException("新视频缺少起始关键帧");
+            ReleaseDecoder();width=sample.Width;height=sample.Height;configuredRotation=wantRotation;
             decoder=MediaCodec.CreateDecoderByType("video/avc")??throw new IOException("没有可用的 H.264 解码器");
             codec=decoder.Name??"MediaCodec";
             using var format=MediaFormat.CreateVideoFormat("video/avc",width,height);
-            format.SetInteger(MediaFormat.KeyMaxInputSize,4*1024*1024);
+            format.SetInteger(MediaFormat.KeyMaxInputSize,Math.Max(4*1024*1024,sample.Data.Length));
+            if(configuredRotation!=0)format.SetInteger(MediaFormat.KeyRotation,configuredRotation);
             decoder.Configure(format,surface,null,MediaCodecConfigFlags.None);rendering.Start(decoder);decoder.Start();size(width,height);
-            report($"MediaCodec {codec} · {width}×{height}");
+            report($"MediaCodec {codec} · {width}×{height}"+(configuredRotation==0?"":$" · {configuredRotation}°"));
+            if(reconfigOnly&&!sample.KeyFrame&&lastKeyFrame is {} kf&&kf.Width==width&&kf.Height==height)
+                SubmitBuffer(kf);
         }
+        SubmitBuffer(sample);
+    }
+    private void SubmitBuffer(EncodedVideoSample sample)
+    {
         long deadline=Environment.TickCount64+2000;
         int index;
-        while((index=decoder.DequeueInputBuffer(0))<0){stop.Token.ThrowIfCancellationRequested();Drain();if(Environment.TickCount64>deadline)throw new IOException("MediaCodec 输入等待超时");Thread.Sleep(2);}
+        while((index=decoder!.DequeueInputBuffer(0))<0){stop.Token.ThrowIfCancellationRequested();Drain();if(Environment.TickCount64>deadline)throw new IOException("MediaCodec 输入等待超时");Thread.Sleep(2);}
         using var buffer=decoder.GetInputBuffer(index)??throw new IOException("MediaCodec 输入缓冲不可用");buffer.Clear();
         if(buffer.Remaining()<sample.Data.Length)throw new IOException("视频帧超过解码缓冲容量");
         buffer.Put(sample.Data);decoder.QueueInputBuffer(index,0,sample.Data.Length,sample.Time/10,MediaCodecBufferFlags.None);Drain();

@@ -34,7 +34,7 @@ internal static class ClientUi
     internal static bool IsInput(object message)
     {
         var json=JsonSerializer.SerializeToElement(message);
-        return json.TryGetProperty("type",out var type)&&type.GetString() is "input.send" or "input.touch";
+        return json.TryGetProperty("type",out var type)&&type.GetString() is "input.send" or "input.touch" or "input.androidNav";
     }
     public static string Telemetry(JsonElement message)
     {

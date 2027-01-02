@@ -16,6 +16,6 @@
 
 ## 实施结果
 
-OriginalTlsGateway 发布办公能力版本 1。OfficeGateway 管理授权、ICE、会话撤销和资源回收，OfficeMessages 负责媒体与输入映射。Windows 发行包内的 BrowserMedia 通过 OfficeTransport.targets 携带传输程序和许可。进程间记录由类型字节、四字节大端长度及载荷组成，各类型分别限制长度。
+OriginalTlsGateway 发布办公能力版本 1，并附带向后兼容扩展标记 `officeExtended: true`。OfficeGateway 管理授权、ICE、会话撤销和资源回收，OfficeMessages 负责媒体与输入映射（白名单已放行 `window.resize`、`window.crop` 与 `display.resolution.status / match / restore`，仍由宿主插件按权限与会话锁逐条校验）。Windows 发行包内的 BrowserMedia 通过 OfficeTransport.targets 携带传输程序和许可。进程间记录由类型字节、四字节大端长度及载荷组成，各类型分别限制长度。
 
-网关 cc9bdd27641b 与 net471 插件已部署到 61 的数据目录。终端设备、网关和目录沿用现有绑定。原厂 EXE、SDK 和 Android 保持原样。[验收记录](../self-test.md#public-office)分别给出公网打洞、同机操作、生产插件和回退路径的测试范围。
+网关与 net471 插件已部署到 61 的数据目录。终端设备、网关和目录沿用现有绑定。原厂 EXE、SDK 和 Android 保持原样。[验收记录](../self-test.md#public-office)分别给出公网打洞、同机操作、生产插件和回退路径的测试范围。

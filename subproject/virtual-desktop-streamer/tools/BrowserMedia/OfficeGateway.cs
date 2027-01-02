@@ -118,7 +118,7 @@ internal static class OfficeGateway
         throw new UnauthorizedAccessException();
     }
 
-    private static async Task<string> StunAsync(string config, CancellationToken cancel)
+    internal static async Task<string> StunAsync(string config, CancellationToken cancel)
     {
         if (new FileInfo(config).Length > 32768) throw new InvalidDataException();
         using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(config, cancel));

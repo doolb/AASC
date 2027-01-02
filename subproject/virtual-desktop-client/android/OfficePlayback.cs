@@ -27,7 +27,9 @@ internal sealed class OfficePlayback : IAsyncDisposable
     private Bitmap? bitmap;
     private long submitted, received;
     internal string Tier { get; }
+    internal bool UsesRfx { get; }
     internal bool UsesYuv { get; }
+    internal OfficeWire.OfficeMode Mode { get; }
     internal string? Sampling => canvas.Sampling;
     internal string Dimensions => Submitted == 0 ? "等待首帧" : $"{canvas.Width}×{canvas.Height}";
     internal long Submitted => Interlocked.Read(ref submitted);
@@ -36,8 +38,10 @@ internal sealed class OfficePlayback : IAsyncDisposable
     internal long Copies => Interlocked.Read(ref canvas.Copies);
     internal long Palettes => Interlocked.Read(ref canvas.Palettes);
     internal long Filters => Interlocked.Read(ref canvas.Filters);
-    internal long Previews => Interlocked.Read(ref canvas.PalettePreviews) + Interlocked.Read(ref canvas.YuvPreviews);
+    internal long Previews => Interlocked.Read(ref canvas.PalettePreviews) + Interlocked.Read(ref canvas.YuvPreviews) + Interlocked.Read(ref canvas.RfxPreviews);
     internal long YuvBlocks => Interlocked.Read(ref canvas.YuvBlocks);
+    internal long ClearBlocks => Interlocked.Read(ref canvas.ClearBlocks);
+    internal long RfxBlocks => Interlocked.Read(ref canvas.RfxBlocks);
 #endif
 
     internal OfficePlayback(Surface target, Guid id, string tier, PluginSessionClient current,
@@ -49,8 +53,10 @@ internal sealed class OfficePlayback : IAsyncDisposable
         client = current;
         resized = resize;
         failed = onError;
-        UsesYuv = ClientUi.Capability(current.Capabilities, "officeYuv");
-        canvas = new OfficeCanvas(id,tier == "lossless",DecodePreview,UsesYuv ? tier : null);
+        UsesRfx = ClientUi.Capability(current.Capabilities, "officeRfx");
+        UsesYuv = !UsesRfx && ClientUi.Capability(current.Capabilities, "officeYuv");
+        Mode = UsesRfx ? OfficeWire.OfficeMode.ClearRfx : UsesYuv ? OfficeWire.OfficeMode.Yuv : OfficeWire.OfficeMode.Legacy;
+        canvas = new OfficeCanvas(id,tier == "lossless",DecodePreview,UsesYuv ? tier : null,Mode);
         worker = Task.Run(ConsumeAsync);
     }
 

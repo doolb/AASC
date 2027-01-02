@@ -56,9 +56,14 @@ internal static partial class WindowSmoke
                 }
                 if (Environment.GetEnvironmentVariable("VD_SKIP_WINDOW_SHOW") != "1") window.Show();
                 Console.WriteLine(window.IsVisible ? "WPF window visible" : "WPF controls only");
-                await CheckJoinWindowAsync(window);
-                await TestAsync(window);
-                await CheckFusionUiAsync(window);
+                if(Environment.GetEnvironmentVariable("VD_NATIVE_WINDOW_DIR") is {Length:>0} folder)
+                    await TestNativeAsync(window,folder,state);
+                else
+                {
+                    await CheckJoinWindowAsync(window);
+                    await TestAsync(window);
+                    await CheckFusionUiAsync(window);
+                }
                 // 主窗口首次 Closing 会取消本次关闭，先异步释放连接再从调度器重新关闭。
                 // 等真实 Closed 后才结束应用，避免跳过最后一次清理或在关闭期间提前打印通过。
                 TaskCompletionSource closed = new(TaskCreationOptions.RunContinuationsAsynchronously);

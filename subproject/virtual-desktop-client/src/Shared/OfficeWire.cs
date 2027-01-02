@@ -15,6 +15,9 @@ namespace VirtualDesktopClient.Shared
         internal const string Extensions = "vdf1.copy-palette-filter.2";
         // 双方按流选择色度扩展。拒绝将客户端的一次协商沿用到下次连接或重选的档位。
         internal const string YuvExtensions = "vdf1.copy-yuv.3";
+        // 双方按流选择 ClearCodec + RemoteFX 混合扩展（参考 FreeRDP），旧端自动回退 Yuv 或基础 VDF1。
+        internal const string ClearRfxExtensions = "vdf1.clear-rfx.4";
+        internal enum OfficeMode : byte { Legacy, Yuv, ClearRfx }
         internal const int Tile = 32, Region = Tile * 4;
         internal const int MaxPixels = 16 * 1024 * 1024;
         internal const int MaxPacket = 96 * 1024;
@@ -78,7 +81,7 @@ namespace VirtualDesktopClient.Shared
         }
 
         // VDF1 旧编号不可排序或复用。Copy 引用上一个已确认的完整画布，不依赖本帧块的发送顺序。
-        internal enum Codec : byte { Deflate, Jpeg, Solid, Copy, Palette, Sub, Up, PalettePreview, Yuv420, Yuv422, Yuv444 }
+        internal enum Codec : byte { Deflate, Jpeg, Solid, Copy, Palette, Sub, Up, PalettePreview, Yuv420, Yuv422, Yuv444, ClearCodec, RemoteFx }
 
         // 可逆 4:4:4 每像素最多需要 8+9+9+8 位。只放宽对应块，旧格式和整包限额不变。
         private static int Limit(Codec codec) => codec == Codec.Yuv444 ? Region * Region * 17 / 4 + 1 : MaxBlock;
@@ -200,7 +203,9 @@ namespace VirtualDesktopClient.Shared
                 var area = new Area(reader.ReadUInt16(), part.Width, part.Height);
                 int mask = reader.ReadUInt16(), codec = reader.ReadByte(), length = reader.ReadInt32();
                 area.Bytes(mask);
-                if (codec > (int)Codec.Yuv444 || (codec >= (int)Codec.Yuv420 && length < 2) || (codec == (int)Codec.Solid && length != 4) ||
+                if (codec > (int)Codec.RemoteFx || (codec >= (int)Codec.Yuv420 && codec <= (int)Codec.Yuv444 && length < 2) ||
+                    (codec == (int)Codec.ClearCodec && length < 2) || (codec == (int)Codec.RemoteFx && length < 3) ||
+                    (codec == (int)Codec.Solid && length != 4) ||
                     (codec == (int)Codec.Copy && (reset != 0 || mask != area.Mask || length != 4)) ||
                     (codec == (int)Codec.Palette && length < 10) ||
                     (codec == (int)Codec.PalettePreview && (length < 10 || reset != 0)) ||

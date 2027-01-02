@@ -4,6 +4,9 @@ const crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 // 每次使用全新目录，防止旧WebView2/网页资源混入原生客户端发行包。
 const root=path.resolve(__dirname,'..');
+// RDP 原生库按平台独立构建。发行版缺少适配器时应在准备资源前给出可执行的修复说明。
+if(!fs.existsSync(path.join(root,'artifacts/native-rdp/vd_rdp.dll')))
+  throw new Error('缺少 Windows RDP 适配器，请先执行 npm run build:rdp -- win');
 const shaderSource=process.env.AASC_LSFG_RESOURCES;
 if(!shaderSource)throw new Error('请将 AASC_LSFG_RESOURCES 指向已提取的 LS1/LSFG 着色器目录');
 const shaderManifest=JSON.parse(fs.readFileSync(path.join(shaderSource,'manifest.json'),'utf8'));
@@ -61,6 +64,10 @@ function visit(directory,prefix=''){
  }
 }
 visit(output);
+for(const file of ['vd_rdp.dll','BouncyCastle.Cryptography.dll','Concentus.dll','licenses/NativeRdp-LICENSES.txt',
+    'licenses/BouncyCastle-LICENSE.md','licenses/Concentus-LICENSE.txt']){
+ if(!files.some(item=>item.path===file && item.bytes>0))throw new Error('原生协议文件缺失 '+file);
+}
 require('./verify-native-runtime.cjs').verifyNativeRuntime(output,files);
 const version=crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0,12);
 const manifest={version,serial:Date.now(),files};fs.writeFileSync(path.join(output,'native-manifest.json'),JSON.stringify(manifest,null,2));

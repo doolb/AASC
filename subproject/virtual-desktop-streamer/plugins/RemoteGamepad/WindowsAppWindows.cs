@@ -5,11 +5,12 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using VirtualDesktopClient.Shared;
 
 namespace Aasc.Streamer.Plugin.RemoteGamepad
 {
-    /// <summary>只对当前交互桌面上已存在的应用做窗口操作。宿主继续使用原来的整屏采集。</summary>
-    internal sealed class WindowsAppWindows : IAppWindows
+    /// <summary>只对当前交互桌面上已存在的应用做窗口操作。支持单窗口边界读取、弹窗联合矩形、远端尺寸调整及标题栏拖动监听。</summary>
+    internal sealed class WindowsAppWindows : IMoveAwareAppWindows
     {
         internal static bool Supported => Environment.OSVersion.Platform == PlatformID.Win32NT && Environment.UserInteractive;
         private const int Style=-16, ExStyle=-20, Owner=4;
@@ -17,7 +18,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private const int MaximizeBox=0x10000, MinimizeBox=0x20000, Maximize=3, ShowNoActivate=4,
             MinimizeNoActivate=7, Restore=9;
         private const int SettleMilliseconds=75, VisibleMilliseconds=400, TotalMilliseconds=1250;
-        private const uint NoSize=0x0001, NoMove=0x0002, AsyncPosition=0x4000;
+        private const uint NoSize=0x0001, NoMove=0x0002, NoZOrder=0x0004, NoActivateFlag=0x0010, AsyncPosition=0x4000;
+        private const int SmXVirtualScreen=76, SmYVirtualScreen=77, SmCxVirtualScreen=78, SmCyVirtualScreen=79;
+        private const int DwmExtendedFrameBounds=9;
         private static readonly HashSet<string> ShellClasses=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "Shell_TrayWnd","Shell_SecondaryTrayWnd","Progman","WorkerW","MultitaskingViewFrame",
             "Windows.UI.Core.CoreWindow","XamlExplorerHostIslandWindow","ApplicationManager_DesktopShellWindow"
@@ -53,6 +56,21 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return new DesktopWindow(handle,process,thread,name.ToString(),title.ToString());
         }
 
+        private static long ReadProcessCreationTicks(uint processId)
+        {
+            if (processId == 0) return long.MaxValue;
+            IntPtr hProc = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (hProc == IntPtr.Zero) return long.MaxValue;
+            try
+            {
+                return GetProcessTimes(hProc, out long created, out _, out _, out _) && created > 0
+                    ? created
+                    : long.MaxValue;
+            }
+            catch (Exception) { return long.MaxValue; }
+            finally { CloseHandle(hProc); }
+        }
+
         public IReadOnlyList<DesktopWindow> List()
         {
             RequireDesktop();
@@ -61,14 +79,25 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             List<IntPtr> handles=new List<IntPtr>();
             bool complete=EnumWindows((window,_)=>{handles.Add(window);return handles.Count<4096;}, IntPtr.Zero);
             if (!complete && handles.Count<4096) throw new WindowFailure("window_unavailable");
+            IntPtr foreground = GetForegroundWindow();
+            Dictionary<uint, long> createdCache = new Dictionary<uint, long>();
             foreach (IntPtr window in handles)
             {
                 DesktopWindow? candidate=Inspect(window);
-                if (candidate!=null) result.Add(candidate);
+                if (candidate==null) continue;
+                bool active = foreground != IntPtr.Zero && (window == foreground || OwnedBy(foreground, window));
+                if (!createdCache.TryGetValue(candidate.Process, out long created))
+                {
+                    created = ReadProcessCreationTicks(candidate.Process);
+                    createdCache[candidate.Process] = created;
+                }
+                result.Add(new DesktopWindow(candidate.Handle, candidate.Process, candidate.Thread,
+                    candidate.ClassName, candidate.Title, active, created));
                 if (result.Count>=WindowCatalog.Limit) break;
             }
             RequireDesktop();
-            return result;
+            // 按进程创建时间升序排列（同进程相邻、老应用在左、新应用在右），还原远端 Windows 任务栏默认顺序。
+            return System.Linq.Enumerable.ToList(System.Linq.Enumerable.OrderBy(result, w => w.CreatedOrder));
         }
 
         public string? Icon(DesktopWindow window)
@@ -193,7 +222,17 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             return requested ? FocusStep.Wait : FocusStep.Request;
         }
 
-        public Task<bool> ActivateAsync(DesktopWindow window, Func<bool> authorized, CancellationToken token)
+        public Task<bool> ActivateAsync(DesktopWindow window, Func<bool> authorized, CancellationToken token) =>
+            ActivateCoreAsync(window, false, authorized, token);
+
+        public async Task<(bool Maximized, RemoteWindowBounds? Bounds)> ActivateWindowAsync(
+            DesktopWindow window, bool noMaximize, Func<bool> authorized, CancellationToken token)
+        {
+            bool maximized = await ActivateCoreAsync(window, noMaximize, authorized, token).ConfigureAwait(false);
+            return (maximized, Bounds(window));
+        }
+
+        private Task<bool> ActivateCoreAsync(DesktopWindow window, bool noMaximize, Func<bool> authorized, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (!authorized()) throw new WindowFailure("access_denied");
@@ -203,8 +242,138 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             uint? initialInput=LastInput();
             bool ordinary=!IsIconic(root) && IsWindowEnabled(root);
             Stopwatch elapsed=Stopwatch.StartNew();
-            return Task.Run(()=>ActivateOnWorkerAsync(window,authorized,token,previous,initialInput,ordinary,elapsed),token);
+            return Task.Run(()=>ActivateOnWorkerAsync(window,noMaximize,authorized,token,previous,initialInput,ordinary,elapsed),token);
         }
+
+        public RemoteWindowBounds? Bounds(DesktopWindow window)
+        {
+            try
+            {
+                RequireDesktop();
+                if (!window.SameWindow(Inspect(window.Handle))) return null;
+                IntPtr root = window.Handle;
+                int originX = GetSystemMetrics(SmXVirtualScreen);
+                int originY = GetSystemMetrics(SmYVirtualScreen);
+                int desktopW = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen));
+                int desktopH = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen));
+                if (IsIconic(root)) return new RemoteWindowBounds { Minimized = true, DesktopWidth = desktopW, DesktopHeight = desktopH };
+                if (!TryReadRect(root, out WinRect mainRect)) return null;
+                WinRect union = mainRect;
+
+                // 合并同一所有者链上的可见弹窗/对话框，以及当前线程活动的弹出菜单（右键菜单/下拉列表）。
+                List<IntPtr> popups = new List<IntPtr>();
+                EnumWindows((h, _) => { popups.Add(h); return popups.Count < 1024; }, IntPtr.Zero);
+                foreach (IntPtr h in popups)
+                {
+                    if (h == root || !IsWindowVisible(h) || IsHidden(h) || IsIconic(h)) continue;
+                    if (!OwnedBy(h, root)) continue;
+                    if (TryReadRect(h, out WinRect pr) && pr.Right > pr.Left && pr.Bottom > pr.Top)
+                        UnionRect(ref union, pr);
+                }
+                GuiThreadInfo gui = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+                if (GetGUIThreadInfo(window.Thread, ref gui) && gui.MenuOwner != IntPtr.Zero &&
+                    IsWindowVisible(gui.MenuOwner) && TryReadRect(gui.MenuOwner, out WinRect mr) &&
+                    mr.Right > mr.Left && mr.Bottom > mr.Top)
+                {
+                    UnionRect(ref union, mr);
+                }
+
+                // 用目标窗口所在显示器的工作区（rcWork）做交集裁切，自动排除系统任务栏区域。
+                IntPtr monitor = MonitorFromWindow(root, MonitorDefaultToNearest);
+                if (monitor != IntPtr.Zero)
+                {
+                    MonitorInfo mi = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+                    if (GetMonitorInfoW(monitor, ref mi) && mi.Work.Right > mi.Work.Left && mi.Work.Bottom > mi.Work.Top)
+                    {
+                        WinRect clippedUnion = IntersectRect(union, mi.Work);
+                        if (clippedUnion.Right > clippedUnion.Left && clippedUnion.Bottom > clippedUnion.Top)
+                            union = clippedUnion;
+                        WinRect clippedMain = IntersectRect(mainRect, mi.Work);
+                        if (clippedMain.Right > clippedMain.Left && clippedMain.Bottom > clippedMain.Top)
+                            mainRect = clippedMain;
+                    }
+                }
+
+                OfficeCropRect? clamped = OfficeCropRect.Clamp(
+                    union.Left - originX, union.Top - originY,
+                    union.Right - union.Left, union.Bottom - union.Top,
+                    desktopW, desktopH);
+                if (clamped == null) return null;
+                OfficeCropRect? clampedMain = OfficeCropRect.Clamp(
+                    mainRect.Left - originX, mainRect.Top - originY,
+                    mainRect.Right - mainRect.Left, mainRect.Bottom - mainRect.Top,
+                    desktopW, desktopH);
+                return new RemoteWindowBounds {
+                    X = clamped.Value.X, Y = clamped.Value.Y,
+                    Width = clamped.Value.Width, Height = clamped.Value.Height,
+                    MainX = clampedMain?.X ?? clamped.Value.X,
+                    MainY = clampedMain?.Y ?? clamped.Value.Y,
+                    MainWidth = clampedMain?.Width ?? clamped.Value.Width,
+                    MainHeight = clampedMain?.Height ?? clamped.Value.Height,
+                    DesktopWidth = desktopW, DesktopHeight = desktopH,
+                    Minimized = false
+                };
+            }
+            catch (Exception) { return null; }
+        }
+
+        public Task<RemoteWindowBounds> ResizeAsync(DesktopWindow window, int width, int height,
+            Func<bool> authorized, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!authorized()) throw new WindowFailure("access_denied");
+            CheckTarget(window);
+            return Task.Run(async () =>
+            {
+                IntPtr root = window.Handle;
+                if (IsIconic(root)) throw new WindowFailure("window_blocked");
+                if (!Responsive(root)) throw new WindowFailure("window_busy");
+                int desktopW = Math.Max(SingleWindowGeometry.MinWindowWidth, GetSystemMetrics(SmCxVirtualScreen));
+                int desktopH = Math.Max(SingleWindowGeometry.MinWindowHeight, GetSystemMetrics(SmCyVirtualScreen));
+                SingleWindowGeometry.ClampResize(width, height, desktopW, desktopH, out int targetW, out int targetH);
+                if (IsZoomed(root)) ShowWindowAsync(root, Restore);
+                if (!SetWindowPos(root, IntPtr.Zero, 0, 0, targetW, targetH, NoMove | NoZOrder | NoActivateFlag | AsyncPosition))
+                    throw new WindowFailure("window_unavailable");
+                long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 350 / 1000;
+                RemoteWindowBounds? latest = null;
+                while (Stopwatch.GetTimestamp() < deadline)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!authorized()) throw new WindowFailure("access_denied");
+                    CheckTarget(window);
+                    latest = Bounds(window);
+                    if (latest != null && !latest.Minimized &&
+                        Math.Abs(latest.Width - targetW) <= 16 && Math.Abs(latest.Height - targetH) <= 16)
+                        return latest;
+                    await Task.Delay(25, token).ConfigureAwait(false);
+                }
+                return latest ?? Bounds(window) ?? throw new WindowFailure("window_gone");
+            }, token);
+        }
+
+        private static bool TryReadRect(IntPtr handle, out WinRect rect)
+        {
+            if (DwmGetWindowAttributeRect(handle, DwmExtendedFrameBounds, out rect, Marshal.SizeOf<WinRect>()) == 0 &&
+                rect.Right > rect.Left && rect.Bottom > rect.Top)
+                return true;
+            return GetWindowRect(handle, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top;
+        }
+
+        private static void UnionRect(ref WinRect target, WinRect add)
+        {
+            if (add.Left < target.Left) target.Left = add.Left;
+            if (add.Top < target.Top) target.Top = add.Top;
+            if (add.Right > target.Right) target.Right = add.Right;
+            if (add.Bottom > target.Bottom) target.Bottom = add.Bottom;
+        }
+
+        private static WinRect IntersectRect(WinRect a, WinRect b) => new WinRect
+        {
+            Left = Math.Max(a.Left, b.Left),
+            Top = Math.Max(a.Top, b.Top),
+            Right = Math.Min(a.Right, b.Right),
+            Bottom = Math.Min(a.Bottom, b.Bottom)
+        };
 
         private static void RequestDisplay(IntPtr root,IntPtr target,bool maximize)
         {
@@ -223,7 +392,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
 
-        private static async Task<bool> ActivateOnWorkerAsync(DesktopWindow window,Func<bool> authorized,
+        private static async Task<bool> ActivateOnWorkerAsync(DesktopWindow window,bool noMaximize,Func<bool> authorized,
             CancellationToken token,IntPtr previous,uint? initialInput,bool ordinary,Stopwatch elapsed)
         {
             IntPtr root=window.Handle, responsiveTarget=IntPtr.Zero;
@@ -257,7 +426,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         // 即使探测成功也从循环顶部开始，重查授权、桌面、窗口身份和前台。
                         continue;
                     }
-                    maximize=(GetWindowLongW(root,Style)&MaximizeBox)!=0;
+                    maximize=!noMaximize && (GetWindowLongW(root,Style)&MaximizeBox)!=0;
                     RequestDisplay(root,current,maximize);
                     displayed=true;
                     continue;
@@ -294,7 +463,267 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 accepted==false ? "rejected" : "unconfirmed");
         }
 
+        public IDisposable WatchFocusedWindow(DesktopWindow window, Action onMoveStart,
+            Action<RemoteWindowBounds, string>? onUpdated, Action<int>? onCursorChanged) =>
+            new FocusedWindowWatcher(this, window, onMoveStart, onUpdated, onCursorChanged);
+
+        private static readonly int[] StandardCursorIds = {
+            32512, 32513, 32514, 32515, 32516,
+            32642, 32643, 32644, 32645, 32646,
+            32648, 32649, 32650, 32651
+        };
+
+        private static Dictionary<IntPtr, int> LoadStandardCursors()
+        {
+            Dictionary<IntPtr, int> map = new Dictionary<IntPtr, int>(StandardCursorIds.Length);
+            foreach (int idc in StandardCursorIds)
+            {
+                IntPtr handle = LoadCursorW(IntPtr.Zero, new IntPtr(idc));
+                if (handle != IntPtr.Zero && !map.ContainsKey(handle)) map.Add(handle, idc);
+            }
+            return map;
+        }
+
+        private static readonly Lazy<Dictionary<IntPtr, int>> StandardCursorMap = new Lazy<Dictionary<IntPtr, int>>(LoadStandardCursors);
+
+        /// <summary>
+        /// 单窗口聚焦期间运行轻量监听：
+        /// 1) WinEventHook 实时捕获标题栏拖动、最小化/还原、位置尺寸、弹窗菜单与标题变化（35ms 合并节流）；
+        /// 2) 50ms 轻量 GetCursorInfo 仅在标准系统光标句柄变化时推送 IDC 编号（零像素流量）。
+        /// </summary>
+        private sealed class FocusedWindowWatcher : IDisposable
+        {
+            private const uint EventMenuPopupStart = 0x0006;
+            private const uint EventMenuPopupEnd = 0x0007;
+            private const uint EventSystemMoveSizeStart = 0x000A;
+            private const uint EventMinimizeStart = 0x0016;
+            private const uint EventMinimizeEnd = 0x0017;
+            private const uint EventLocationChange = 0x800B;
+            private const uint EventNameChange = 0x800C;
+            private const uint WinEventOutOfContext = 0x0000;
+            private const uint WmQuit = 0x0012;
+            private const uint WmCancelMode = 0x001F;
+            private const uint WmNcHitTest = 0x0084;
+            private const int ObjIdWindow = 0;
+            private const long MoveCooldownMs = 250;
+            private const int UpdateCoalesceMs = 35;
+            private const int CursorPollMs = 50;
+
+            private readonly WindowsAppWindows owner;
+            private readonly DesktopWindow target;
+            private readonly Action onMoveStart;
+            private readonly Action<RemoteWindowBounds, string>? onUpdated;
+            private readonly Action<int>? onCursorChanged;
+            private readonly WinEventProc callback;
+            private readonly ManualResetEventSlim started = new ManualResetEventSlim(false);
+            private readonly Thread thread;
+            private readonly Timer? updateTimer;
+            private readonly Timer? cursorTimer;
+            private readonly object updateGate = new object();
+            private uint nativeThreadId;
+            private long lastMoveTick;
+            private int lastCursorId;
+            private RemoteWindowBounds? lastBounds;
+            private string? lastTitle;
+            private volatile bool disposed;
+
+            internal FocusedWindowWatcher(WindowsAppWindows owner, DesktopWindow target, Action onMoveStart,
+                Action<RemoteWindowBounds, string>? onUpdated, Action<int>? onCursorChanged)
+            {
+                this.owner = owner;
+                this.target = target;
+                this.onMoveStart = onMoveStart;
+                this.onUpdated = onUpdated;
+                this.onCursorChanged = onCursorChanged;
+                callback = OnWinEvent;
+                if (onUpdated != null)
+                    updateTimer = new Timer(_ => FlushWindowUpdate(), null, Timeout.Infinite, Timeout.Infinite);
+                if (onCursorChanged != null)
+                    cursorTimer = new Timer(_ => PollCursor(), null, CursorPollMs, CursorPollMs);
+                thread = new Thread(RunLoop) { IsBackground = true, Name = "AASC WindowFocusWatch" };
+                thread.Start();
+                started.Wait(500);
+            }
+
+            private void RunLoop()
+            {
+                IntPtr sysHook = IntPtr.Zero, objHook = IntPtr.Zero;
+                try
+                {
+                    try { InputDesktop.EnsureThreadOnInputDesktop("Default"); } catch (Exception) { }
+                    nativeThreadId = GetCurrentThreadId();
+                    if (!disposed)
+                    {
+                        sysHook = SetWinEventHook(
+                            EventMenuPopupStart, EventMinimizeEnd,
+                            IntPtr.Zero, callback, target.Process, target.Thread, WinEventOutOfContext);
+                        if (onUpdated != null)
+                        {
+                            objHook = SetWinEventHook(
+                                EventLocationChange, EventNameChange,
+                                IntPtr.Zero, callback, target.Process, target.Thread, WinEventOutOfContext);
+                        }
+                    }
+                    started.Set();
+                    if ((sysHook == IntPtr.Zero && objHook == IntPtr.Zero) || disposed) return;
+                    while (!disposed && GetMessageW(out NativeMsg msg, IntPtr.Zero, 0, 0) > 0)
+                    {
+                        TranslateMessage(ref msg);
+                        DispatchMessageW(ref msg);
+                    }
+                }
+                catch (Exception) { try { started.Set(); } catch (Exception) { } }
+                finally
+                {
+                    if (sysHook != IntPtr.Zero) UnhookWinEvent(sysHook);
+                    if (objHook != IntPtr.Zero) UnhookWinEvent(objHook);
+                }
+            }
+
+            private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild,
+                                    uint eventThread, uint eventTime)
+            {
+                if (disposed) return;
+                if (eventType == EventSystemMoveSizeStart && idObject == ObjIdWindow && hwnd == target.Handle)
+                {
+                    HandleMoveStart(hwnd);
+                    return;
+                }
+                if (onUpdated == null) return;
+                bool relevant = eventType switch
+                {
+                    EventMenuPopupStart or EventMenuPopupEnd => true,
+                    EventMinimizeStart or EventMinimizeEnd => idObject == ObjIdWindow && hwnd == target.Handle,
+                    EventNameChange => idObject == ObjIdWindow && hwnd == target.Handle,
+                    EventLocationChange => idObject == ObjIdWindow && (hwnd == target.Handle || OwnedBy(hwnd, target.Handle)),
+                    _ => false
+                };
+                if (!relevant) return;
+                try { updateTimer?.Change(UpdateCoalesceMs, Timeout.Infinite); } catch (Exception) { }
+            }
+
+            private void HandleMoveStart(IntPtr hwnd)
+            {
+                long nowMs = Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
+                if (nowMs - Volatile.Read(ref lastMoveTick) < MoveCooldownMs) return;
+                if (IsResizeBorderHit(hwnd)) return;
+                Volatile.Write(ref lastMoveTick, nowMs);
+
+                bool wasZoomed = IsZoomed(hwnd);
+                bool hasOrig = GetWindowRect(hwnd, out WinRect origRect);
+                // 立即取消远端系统拖动循环，避免远端窗口在桌面上飘移。
+                PostMessageW(hwnd, WmCancelMode, IntPtr.Zero, IntPtr.Zero);
+                try { onMoveStart(); } catch (Exception) { }
+                if (!wasZoomed && hasOrig)
+                {
+                    IntPtr targetHwnd = hwnd;
+                    Task.Run(async () =>
+                    {
+                        await Task.Delay(25).ConfigureAwait(false);
+                        if (disposed) return;
+                        if (GetWindowRect(targetHwnd, out WinRect cur) &&
+                            (cur.Left != origRect.Left || cur.Top != origRect.Top) &&
+                            Math.Abs(cur.Left - origRect.Left) <= 64 && Math.Abs(cur.Top - origRect.Top) <= 64)
+                        {
+                            SetWindowPos(targetHwnd, IntPtr.Zero, origRect.Left, origRect.Top, 0, 0,
+                                NoSize | NoZOrder | NoActivateFlag | AsyncPosition);
+                        }
+                    });
+                }
+            }
+
+            private void FlushWindowUpdate()
+            {
+                if (disposed || onUpdated == null) return;
+                try
+                {
+                    RemoteWindowBounds? bounds = owner.Bounds(target);
+                    if (bounds == null) return;
+                    StringBuilder sb = new StringBuilder(161);
+                    string title = GetWindowTextW(target.Handle, sb, sb.Capacity) > 0 ? sb.ToString() : target.Title;
+                    lock (updateGate)
+                    {
+                        if (disposed) return;
+                        if (lastBounds != null &&
+                            lastBounds.X == bounds.X && lastBounds.Y == bounds.Y &&
+                            lastBounds.Width == bounds.Width && lastBounds.Height == bounds.Height &&
+                            lastBounds.MainX == bounds.MainX && lastBounds.MainY == bounds.MainY &&
+                            lastBounds.MainWidth == bounds.MainWidth && lastBounds.MainHeight == bounds.MainHeight &&
+                            lastBounds.Minimized == bounds.Minimized &&
+                            lastTitle == title)
+                        {
+                            return;
+                        }
+                        lastBounds = bounds;
+                        lastTitle = title;
+                    }
+                    onUpdated(bounds, title);
+                }
+                catch (Exception) { }
+            }
+
+            private void PollCursor()
+            {
+                if (disposed || onCursorChanged == null) return;
+                try
+                {
+                    CursorInfo ci = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+                    if (!GetCursorInfo(ref ci) || (ci.Flags & 1) == 0 || ci.Cursor == IntPtr.Zero) return;
+                    int idc = StandardCursorMap.Value.TryGetValue(ci.Cursor, out int knownId) ? knownId : 32512;
+                    if (Interlocked.Exchange(ref lastCursorId, idc) != idc)
+                        onCursorChanged(idc);
+                }
+                catch (Exception) { }
+            }
+
+            private static bool IsResizeBorderHit(IntPtr hwnd)
+            {
+                if (!GetCursorPos(out WinPoint pt)) return false;
+                IntPtr lParam = new IntPtr(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
+                const uint flags = 0x1 | 0x2 | 0x20; // SMTO_BLOCK | SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+                if (SendMessageTimeoutW(hwnd, WmNcHitTest, UIntPtr.Zero, lParam, flags, 25, out UIntPtr hit) != IntPtr.Zero)
+                {
+                    int code = unchecked((int)hit.ToUInt64());
+                    // HTLEFT(10) 到 HTBOTTOMRIGHT(17) 属于窗口缩放边框，不作为标题栏移动接管。
+                    return code >= 10 && code <= 17;
+                }
+                return false;
+            }
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                try { updateTimer?.Dispose(); } catch (Exception) { }
+                try { cursorTimer?.Dispose(); } catch (Exception) { }
+                uint tid = nativeThreadId;
+                if (tid != 0) PostThreadMessageW(tid, WmQuit, UIntPtr.Zero, IntPtr.Zero);
+            }
+        }
+
         private delegate bool EnumProc(IntPtr window, IntPtr value);
+        private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint eventThread, uint eventTime);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinPoint { internal int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeMsg { internal IntPtr Hwnd; internal uint Message; internal UIntPtr WParam; internal IntPtr LParam; internal uint Time; internal WinPoint Pt; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CursorInfo { internal int Size; internal int Flags; internal IntPtr Cursor; internal WinPoint ScreenPos; }
+
+        [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc callback, uint processId, uint threadId, uint flags);
+        [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll", ExactSpelling = true)] private static extern int GetMessageW(out NativeMsg msg, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32.dll")] private static extern bool TranslateMessage(ref NativeMsg msg);
+        [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr DispatchMessageW(ref NativeMsg msg);
+        [DllImport("user32.dll", ExactSpelling = true)] private static extern bool PostThreadMessageW(uint threadId, uint msg, UIntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll", ExactSpelling = true)] private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out WinPoint point);
+        [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CursorInfo info);
+        [DllImport("user32.dll", ExactSpelling = true)] private static extern IntPtr LoadCursorW(IntPtr instance, IntPtr name);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr data);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
         [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr handle);
@@ -313,11 +742,28 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private static extern int GetClassNameW(IntPtr handle,StringBuilder text,int size);
         [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
         private static extern int GetWindowTextW(IntPtr handle,StringBuilder text,int size);
+        private const uint MonitorDefaultToNearest = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinRect { internal int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo { internal int Size; internal WinRect Monitor, Work; internal uint Flags; }
+
         [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr handle,int attribute,out int value,int size);
+        [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")] private static extern int DwmGetWindowAttributeRect(IntPtr handle,int attribute,out WinRect value,int size);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr handle, out WinRect rect);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr handle, uint flags);
+        [DllImport("user32.dll", ExactSpelling=true)] private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr handle,int command);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr handle);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr handle,IntPtr after,
             int x,int y,int width,int height,uint flags);
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+        [DllImport("kernel32.dll")] private static extern bool GetProcessTimes(IntPtr process, out long creationTime, out long exitTime, out long kernelTime, out long userTime);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr handle);
         [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr handle);
     }

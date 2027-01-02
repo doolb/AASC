@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const key = path.join(require('node:os').homedir(), '.config/aasc/virtual-desktop/update.pem');
 const pin = 'src/Shared/UpdateKey.cs';
-const [platform, input, destination] = process.argv.slice(2);
+const [platform, input, destination, explicitSerial, explicitVersion] = process.argv.slice(2);
 if (platform === 'init') {
   if (fs.existsSync(pin)) throw Error('已有公钥，禁止覆盖');
   fs.mkdirSync(path.dirname(key), {recursive:true, mode:0o700});
@@ -20,8 +20,8 @@ if (platform === 'init') {
   process.exit(0);
 }
 if (fs.readFileSync(pin,'utf8').trim() !== source.trim()) throw Error('签名密钥不匹配');
-if (!['windows','android'].includes(platform) || !destination)
-  throw Error('npm run package:update -- windows|android 输入目录或APK 输出目录');
+if (!['windows','android','vnc-lite'].includes(platform) || !destination)
+  throw Error('npm run package:update -- windows|android|vnc-lite 输入目录或文件 输出目录 [serial] [version]');
 const root = path.resolve(input);
 const out = path.resolve(destination);
 fs.mkdirSync(out,{recursive:true});
@@ -50,6 +50,12 @@ if (platform === 'windows') {
   }
   // 使用固定清单，避免把目录内调试文件或用户数据带入兜底包。
   bytes = execFileSync('zip',['-q','-','-@'],{cwd:root,input:files.map(f=>f.path).join('\n')+'\nnative-manifest.json\n',maxBuffer:512*1024*1024});
+} else if (platform === 'vnc-lite') {
+  bytes = fs.readFileSync(root);
+  if (bytes.length < 65536 || bytes[0] !== 0x4d || bytes[1] !== 0x5a)
+    throw Error('无效的 Windows PE/EXE 文件');
+  serial = Number(explicitSerial || 2027010201);
+  version = explicitVersion || ('0.1.0-' + hash(bytes).slice(0, 8));
 } else {
   const tools = process.env.ANDROID_BUILD_TOOLS || '/opt/android-sdk/build-tools/36.0.0';
   const cert = execFileSync(path.join(tools,"apksigner"),["verify","--print-certs",root],{encoding:"utf8"});
@@ -65,6 +71,7 @@ if (!Number.isSafeInteger(serial) || serial<=0) throw Error('缺少版本序号'
 const sha256 = hash(bytes);
 const payload = Buffer.from(JSON.stringify({platform,serial,version,bytes:bytes.length,sha256,files}));
 const signature = crypto.sign('sha256',payload,secret).toString('base64');
-put(sha256+(platform==='windows'?'.zip':'.apk'),bytes);
-put(platform+'-update.json',JSON.stringify({payload:payload.toString('base64'),signature}));
+const ext = platform === 'windows' ? '.zip' : platform === 'vnc-lite' ? '.exe' : '.apk';
+put(sha256 + ext, bytes);
+put(platform + '-update.json', JSON.stringify({payload:payload.toString('base64'),signature}));
 console.log({platform,version,serial,sha256,bytes:bytes.length});

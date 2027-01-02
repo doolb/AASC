@@ -43,6 +43,37 @@ internal sealed partial class DirectSession : IDisposable
     /// <summary>原协议聚合隧道建立完成后回调，供界面检测并按需连接受控 Plugin DataChannel。</summary>
     public Action? TunnelReady { get; set; }
     public Action? LocalReady { get; set; }
+    /// <summary>宿主原协议 CanSwitchMonitor 状态变化时通知界面刷新切屏按钮。</summary>
+    public Action? MonitorSwitchChanged { get; set; }
+    private object? netAssembly, messagingChannel, streamerSettings;
+    public bool CanSwitchMonitor
+    {
+        get
+        {
+            object? s = Volatile.Read(ref streamerSettings);
+            if (s == null || disposed) return false;
+            try { return s.GetType().GetProperty("CanSwitchMonitor")?.GetValue(s) is true; }
+            catch (Exception) { return false; }
+        }
+    }
+    /// <summary>向原协议控制通道发送 MessageType.SwitchMonitor（兼容 Windows 多屏与 Linux 多屏/多 DISPLAY 轮切）。</summary>
+    public bool SwitchMonitor()
+    {
+        object? msg = Volatile.Read(ref messagingChannel);
+        Assembly? asm = Volatile.Read(ref netAssembly) as Assembly;
+        if (msg == null || asm == null || disposed) return false;
+        try
+        {
+            var messageType = asm.GetType("VirtualDesktop.Net.MessageType")!;
+            var message = asm.GetType("VirtualDesktop.Net.NetMessage")!;
+            var sw = message.GetMethod("CreateOutgoing", new[] { messageType })!.Invoke(null, new[] { Enum.Parse(messageType, "SwitchMonitor") })!;
+            message.GetMethod("SendTo")!.Invoke(sw, new[] { msg });
+            var kf = message.GetMethod("CreateOutgoing", new[] { messageType })!.Invoke(null, new[] { Enum.Parse(messageType, "ForceKeyFrame") })!;
+            message.GetMethod("SendTo")!.Invoke(kf, new[] { msg });
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
     internal string? PublicHostId=>tunnelOptions?.ReverseRelay==true ? tunnelOptions.HostId : null;
     internal bool TunnelPluginAvailable => tunnel?.PluginChannelSupported == true && tunnelOptions?.Relay != null && !disposed;
     internal int TunnelPluginPort => tunnel?.PluginPort ?? 0;
@@ -195,6 +226,15 @@ internal sealed partial class DirectSession : IDisposable
         var data = New("NetDataClient", new IPEndPoint(IPAddress.IPv6Any, 0));
         object Settings(string name) => shared.GetType("VirtualDesktop.Mobile." + name)!.GetProperty("Default", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)!.GetValue(null)!;
         var userSettings = Settings("SharedUserSettings"); var mobile = Settings("SharedMobileSettings"); var streamer = Settings("SharedStreamerSettings");
+        netAssembly = net;
+        messagingChannel = messaging;
+        streamerSettings = streamer;
+        try
+        {
+            if (streamer.GetType().GetEvent("CanSwitchMonitorChanged") != null)
+                Listen(streamer, "CanSwitchMonitorChanged", _ => MonitorSwitchChanged?.Invoke());
+        }
+        catch (Exception) { }
         userSettings.GetType().GetMethod("InitializeAsServer")!.Invoke(userSettings, new[] { messaging });
         mobile.GetType().GetMethod("InitializeAsServer")!.Invoke(mobile, new[] { messaging });
         streamer.GetType().GetMethod("InitializeAsClient")!.Invoke(streamer, new[] { messaging });

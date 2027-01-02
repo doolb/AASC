@@ -44,12 +44,16 @@ extended = 请求.data 等于 "vdf1.copy-palette-filter.2"
   已到期的预览按整区修复，省流和均衡每轮参考 32000 和 64000 字节
   预算不足只延后没再变化的待修复区，不丢弃真实变化
   完整发送并收到有效回执后
+    // 三档最短间隔 / 参考带宽 / 最长间隔：
+    // economy: 50ms (20 FPS) / 120 KB/s / 280ms
+    // balanced: 33ms (30 FPS) / 320 KB/s / 160ms
+    // lossless: 16ms (60 FPS) / 1500 KB/s / 90ms
     interval = 档位最短间隔
     如果是重置帧，清零压力
     否则
       目标 = min(档位最长间隔, 向上取整(画面字节 × 1000 / 参考字节每秒))
       interval = max(interval, 目标)
-      零字节则清零压力，目标大于最短间隔两倍则压力加 2 否则减 1，限制在 0 到 5
+      零字节则清零压力（且静止空闲轮询间隔收紧至 min(interval, 25ms) 缩短首帧输入响应），目标大于最短间隔两倍则压力加 2 否则减 1，限制在 0 到 5
     等待 max(0, interval - 本轮已用毫秒)，继续采最新桌面
 
 Android 调用 AascOfficeOpen

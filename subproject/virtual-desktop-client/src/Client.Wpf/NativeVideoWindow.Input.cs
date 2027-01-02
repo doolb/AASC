@@ -11,6 +11,8 @@ public partial class NativeVideoWindow
     private bool hostInputAllowed=true;
     private bool inputEnabled=true,relativeMouse,syncPointerModeUi;
     private (int X,int Y)? relativePoint;
+    private (int X,int Y,nint LParam)? pendingTitleDrag;
+    private void ClearPendingTitleDrag()=>pendingTitleDrag=null;
     [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X,Y; }
     [DllImport("user32.dll")] private static extern short GetKeyState(int key);
     [DllImport("user32.dll")] private static extern bool ScreenToClient(nint window,ref NativePoint point);
@@ -44,13 +46,20 @@ public partial class NativeVideoWindow
     {
         Key key=e.Key==Key.System?e.SystemKey:e.Key;
         if(annotations?.Drawing==true&&key==Key.Escape){annotations.SetDrawing(false,true);e.Handled=true;return;}
-        if(SmallWindow&&key==Key.F11){if(!e.IsRepeat)RestoreWindow();e.Handled=true;return;}
-        if((immersive||tablet?.Enabled==true)&&key==Key.Escape){ReleaseInput();e.Handled=true;return;}
+        if(SmallWindow&&key==Key.F11){if(!e.IsRepeat)RestoreWindow(userInitiated:true);e.Handled=true;return;}
+        if(SingleWindowSmallActive&&key==Key.T&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift)){if(!e.IsRepeat)ToggleSingleTopmost();e.Handled=true;return;}
+        if((immersive||tablet?.Enabled==true||penEnabled)&&key==Key.Escape){ReleaseInput();e.Handled=true;return;}
         if(key==Key.Enter&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)&&
             (immersive||video.IsKeyboardFocusWithin||ImmersiveMode.IsKeyboardFocusWithin)){
             if(!e.IsRepeat)ImmersiveClick(this,new RoutedEventArgs());e.Handled=true;return;
         }
         if(key==Key.F9&&Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Alt)){ReleaseInput();_=StopEnhancementAsync();e.Handled=true;return;}
+        if(nativeSession!=null&&pages.Current==ClientPage.Workspace)
+        {
+            if(key==Key.Escape&&nativeCaptured){ReleaseNativeCapture();e.Handled=true;return;}
+            if(key==Key.F11){if(!e.IsRepeat)FullscreenClick(this,new RoutedEventArgs());e.Handled=true;return;}
+            if(HandleNativeDesktopKey(e,true))return;
+        }
         if(key==Key.Escape&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){ToggleInput();e.Handled=true;return;}
         // 纯控制区中的普通组合键交给远端，只有释放组合键由本地接管。
         if(inputEnabled&&session!=null&&TouchPad.IsKeyboardFocusWithin)return;
@@ -85,20 +94,29 @@ public partial class NativeVideoWindow
             // 还原后小窗标记已经清除，长按产生的后续消息仍属于同一次本地按键。
             // 如果原本就向远端发过 F11，则保留正常的按键重复行为。
             bool repeat=((long)lParam&0x40000000)!=0;
-            if(SmallWindow){if(!repeat)RestoreWindow();return;}
+            if(SmallWindow){if(!repeat)RestoreWindow(userInitiated:true);return;}
             if(repeat&&!held.Contains(122))return;
         }
+        if((message is 0x100 or 0x104) && (int)wParam==0x54 && SingleWindowSmallActive &&
+            (GetKeyState(17)&0x8000)!=0 && (GetKeyState(16)&0x8000)!=0)
+        {
+            if(((long)lParam&0x40000000)==0)ToggleSingleTopmost();
+            return;
+        }
+        if(nativeSession!=null&&nativeChoice!=null){HandleNativePhoneHostInput(message,wParam,lParam);return;}
         enhancementProbeInput?.Invoke(message,wParam,lParam);
         if(message is 0x100 or 0x104 && (int)wParam==0x78 && (GetKeyState(17)&0x8000)!=0 && (GetKeyState(18)&0x8000)!=0){ReleaseInput();_=StopEnhancementAsync();return;}
-        if(message is 0x100 or 0x104&&immersive&&(int)wParam==27){ReleaseInput();return;}
+        if(message is 0x100 or 0x104&&(immersive||penEnabled)&&(int)wParam==27){ReleaseInput();return;}
         if(message is 0x100 or 0x104&&(int)wParam==13&&(GetKeyState(17)&0x8000)!=0&&(GetKeyState(18)&0x8000)!=0){
             if(((long)lParam&0x40000000)==0)ImmersiveClick(this,new RoutedEventArgs());
             return;
         }
-        if(message is 0x8 or 0x215 or 0x1f){ReleaseInput();return;}
+        if(message is 0x8 or 0x215 or 0x1f){ClearPendingTitleDrag();ReleaseInput();return;}
         if(session==null||!VideoWindowActive)return;
         if(message is 0x100 or 0x104 && (int)wParam==27 && ((GetKeyState(17)&0x8000)!=0||held.Contains(17)||held.Contains(162)||held.Contains(163))){ToggleInput();return;}
         if(!AllowInput)return;
+        // Wintab 笔在画布悬停/绘制期间抑制驱动同步产生的模拟鼠标事件，保留键盘快捷键与滚轮。
+        if(PenSuppressingMouse&&message is >=0x200 and <=0x20D)return;
         switch(message){
             case 0x100:case 0x104:case 0x101:case 0x105:
                 int code=(int)wParam;bool down=message is 0x100 or 0x104;
@@ -107,22 +125,47 @@ public partial class NativeVideoWindow
                 if(down){bool added=held.Add(code);if(!added&&IsModifierVirtualKey(code))return;}
                 else if(!held.Remove(code))return;
                 keyboardSources?.Set("physical",code,down,!IsModifierVirtualKey(code));break;
-            case 0x201:case 0x203:if(!left)overrideLeft=mappingPanel?.RightMode==true;left=true;Pointer(lParam);break;
-            case 0x202:left=false;Pointer(lParam);break;
-            case 0x204:case 0x206:right=true;Pointer(lParam);break;
+            case 0x201:
+                // 单窗口小窗下在远程标题栏热区按下左键时先暂存，拖动 ≥ 6px 改为移动本机窗口，点击直接补发远端。
+                if(TryStartPendingTitleDrag(lParam))break;
+                if(!left)overrideLeft=mappingPanel?.RightMode==true;left=true;Pointer(lParam);break;
+            case 0x203:ClearPendingTitleDrag();if(!left)overrideLeft=mappingPanel?.RightMode==true;left=true;Pointer(lParam);break;
+            case 0x202:
+                if(pendingTitleDrag is {} pendingClick)
+                {
+                    pendingTitleDrag=null;
+                    overrideLeft=false;left=true;Pointer(pendingClick.LParam);
+                    left=false;Pointer(lParam);
+                    break;
+                }
+                left=false;Pointer(lParam);break;
+            case 0x204:case 0x206:ClearPendingTitleDrag();right=true;Pointer(lParam);break;
             case 0x205:right=false;Pointer(lParam);break;
-            case 0x207:case 0x209:middle=true;Pointer(lParam);break;
+            case 0x207:case 0x209:ClearPendingTitleDrag();middle=true;Pointer(lParam);break;
             case 0x208:middle=false;Pointer(lParam);break;
             case 0x20b:case 0x20c:case 0x20d:
+                ClearPendingTitleDrag();
                 if(((long)wParam>>16)==1)x1=message!=0x20c;else x2=message!=0x20c;
                 Pointer(lParam);break;
-            case 0x200:Pointer(lParam);break;
-            case 0x02A3:LeaveVideo();break;
+            case 0x200:
+                if(HandlePendingTitleDragMove(lParam))break;
+                Pointer(lParam);break;
+            case 0x02A3:ClearPendingTitleDrag();LeaveVideo();break;
             case 0x20a:case 0x20e:
                 // WM_MOUSEWHEEL 使用屏幕坐标，必须转换；标准一格 120 映射为 ±15，与触控板及原协议滚轮步进一致。
                 NativePoint point=new(){X=(short)(long)lParam,Y=(short)((long)lParam>>16)};
                 ScreenToClient(video.VideoHandle,ref point);
-                if(immersive||relativeMouse||CurrentViewport().Map(point.X,point.Y,false,out _,out _))
+                bool hitWheel;
+                if(immersive||relativeMouse) hitWheel=true;
+                else if(playback is { OfficeCrop: { } wheelCrop })
+                {
+                    GetClientRect(video.VideoHandle,out Vortice.RawRect wRect);
+                    int dw = playback.CropDesktopWidth > 0 ? playback.CropDesktopWidth : playback.Width;
+                    int dh = playback.CropDesktopHeight > 0 ? playback.CropDesktopHeight : playback.Height;
+                    hitWheel=SingleWindowGeometry.MapClientToDesktop(point.X,point.Y,wRect.Right,wRect.Bottom,wheelCrop,dw,dh,false,out _,out _);
+                }
+                else hitWheel=CurrentViewport().Map(point.X,point.Y,false,out _,out _);
+                if(hitWheel)
                 {
                     short rawDelta=(short)((long)wParam>>16);
                     float scaled=ScaleWheelDelta(rawDelta);
@@ -131,16 +174,59 @@ public partial class NativeVideoWindow
                 break;
         }
     }
+    private bool TryStartPendingTitleDrag(nint lParam)
+    {
+        // 宿主支持真实标题栏拖动监听（windowMove）时，关闭客户端硬编码顶栏拦截，所有自定义按钮/标签页 100% 透传远端。
+        if(windowMoveAvailable||!SingleWindowSmallActive||immersive||relativeMouse||left||mappingPanel?.RightMode==true)return false;
+        if(playback is not { OfficeCrop: { } titleCrop } || video.VideoHandle==0)return false;
+        int px=(short)(long)lParam,py=(short)((long)lParam>>16);
+        GetClientRect(video.VideoHandle,out Vortice.RawRect rect);
+        if(!SingleWindowGeometry.IsRemoteTitleBarDragZone(px,py,rect.Right,rect.Bottom,titleCrop))return false;
+        pendingTitleDrag=(px,py,lParam);
+        return true;
+    }
+
+    private bool HandlePendingTitleDragMove(nint lParam)
+    {
+        if(pendingTitleDrag is not {} drag)return false;
+        int px=(short)(long)lParam,py=(short)((long)lParam>>16);
+        if(SingleWindowGeometry.ExceedsDragThreshold(drag.X,drag.Y,px,py))
+        {
+            pendingTitleDrag=null;
+            left=false;
+            BeginTitleBarDragMove();
+        }
+        return true;
+    }
+
     private VideoViewport CurrentViewport()
     {
         GetClientRect(video.VideoHandle,out Vortice.RawRect rect);
-        return VideoViewport.Fit(rect.Right,rect.Bottom,playback?.Width??0,playback?.Height??0);
+        return VideoViewport.Fit(rect.Right,rect.Bottom,playback?.Width??0,playback?.Height??0,playback?.RotationDegrees??0);
     }
     private void Pointer(nint coordinates)
     {
         int px=(short)(long)coordinates,py=(short)((long)coordinates>>16);
+        bool dragging=sentButtons.Any(value=>value);
+        // 单窗口裁剪模式下（兼容办公模式与原协议视频）直接在当前主窗口将客户区坐标精确换算回远端目标窗口坐标。
+        if(playback is { OfficeCrop: { } singleCrop } && !immersive && !relativeMouse)
+        {
+            GetClientRect(video.VideoHandle,out Vortice.RawRect rect);
+            int dw = playback.CropDesktopWidth > 0 ? playback.CropDesktopWidth : playback.Width;
+            int dh = playback.CropDesktopHeight > 0 ? playback.CropDesktopHeight : playback.Height;
+            if(!SingleWindowGeometry.MapClientToDesktop(px,py,rect.Right,rect.Bottom,singleCrop,dw,dh,dragging,out float sx,out float sy))
+            {
+                LeaveVideo();left=right=middle=x1=x2=false;
+                for(int code=1;code<=5;code++)Button(code,false);
+                return;
+            }
+            relativePoint=null;
+            Send(new{type="input.send",kind="MouseMove",x=sx,y=sy});
+            Button(1,left&&!overrideLeft);Button(2,right||left&&overrideLeft);Button(3,middle);Button(4,x1);Button(5,x2);
+            return;
+        }
         VideoViewport viewport=CurrentViewport();
-        if(!viewport.Map(px,py,sentButtons.Any(value=>value),out float x,out float y)){
+        if(!viewport.Map(px,py,dragging,out float x,out float y)){
             LeaveVideo();left=right=middle=x1=x2=false;
             for(int code=1;code<=5;code++)Button(code,false);
             return;
@@ -153,7 +239,12 @@ public partial class NativeVideoWindow
         }else{
             if(VirtualMode.IsChecked==true)VirtualPosition(viewport,px,py,out x,out y);
             else relativePoint=null;
-            if(playback is {} current){float factor=current.Zoom;x=VideoFrameLayout.MapZoom(x,current.Width,factor);y=VideoFrameLayout.MapZoom(y,current.Height,factor);}
+            if(playback is {} current){
+                float factor=current.Zoom;
+                x=VideoFrameLayout.MapZoom(x,current.Width,factor);
+                y=VideoFrameLayout.MapZoom(y,current.Height,factor);
+                if(current.RotationDegrees!=0)VideoRotation.InverseMap(x,y,current.RotationDegrees,out x,out y);
+            }
             Send(new{type="input.send",kind="MouseMove",x,y});
         }
         Button(1,left&&!overrideLeft);Button(2,right||left&&overrideLeft);Button(3,middle);Button(4,x1);Button(5,x2);

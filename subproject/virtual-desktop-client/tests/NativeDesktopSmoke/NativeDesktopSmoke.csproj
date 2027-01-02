@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpySession.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyInput.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyKeyboard.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyDisplays.cs" Link="PhoneGateway/%(Filename)%(Extension)" />
+    <Compile Include="../../android/PhoneGateway/PhoneGatewayHost.cs;../../android/PhoneGateway/PhoneAgentWire.cs" Link="PhoneGateway/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Shared/Native/*.cs" Link="Native/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Shared/ClipboardImageTransfer.cs;../../src/Shared/PluginSessionClient.cs;../../src/Shared/FileTransferClient.cs;../../src/Shared/ClientUi.cs;../../src/Shared/AndroidHostProtocol.cs;../../src/Shared/RelayDirectoryClient.cs;../../src/Shared/RelayAccountStore.cs;../../src/Shared/RelayTurnClient.cs;../../src/Shared/MediaSourceAddress.cs;../../src/Shared/OfficePeer.cs;../../src/Shared/ITunnelChannel.cs;../../src/Shared/OriginalTunnelClient.cs;../../src/Shared/PortForwardStore.cs;../../src/Shared/PortForwardManager.cs;../../src/Shared/RelayWebSocketStream.cs;../../src/Shared/TunnelSettings.cs;../../src/Shared/ForwardOnlyConnection.cs;../../src/Shared/TotpUtility.cs" Link="Shared/%(Filename)%(Extension)" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="SIPSorcery" Version="10.0.17" />
+  </ItemGroup>
+  <Import Project="../../src/Shared/AdbScreen.targets" />
+  <Import Project="../../../virtual-desktop-streamer/tools/OfficeTransport/OfficeTransport.targets" />
+</Project>

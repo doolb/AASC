@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using VirtualDesktopClient.Shared;
 
 namespace Aasc.Streamer.Plugin.RemoteGamepad
@@ -17,6 +19,19 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         byte[] Preview(DesktopPixels frame, OfficeWire.Area area, int quality);
     }
 
+    /// <summary>可选脏区提示接口（如 Linux XDamage）；提供本帧变化边界时编码器可跳过明确未变区域的像素比对。</summary>
+    internal interface IOfficeDirtyHint
+    {
+        OfficeCropRect? LastDirtyBounds { get; }
+    }
+
+    /// <summary>可选事件驱动等待接口（如 Linux XDamage poll）；静止无待补清时阻塞等待屏幕事件，降低空转并实现亚毫秒首帧响应。</summary>
+    internal interface IOfficeWaitable
+    {
+        Task WaitForEventAsync(int maxDelayMs, CancellationToken stop);
+    }
+
+#if !VD_SERVER
     internal sealed partial class DirectScreenCapture : IOfficeCapture
     {
         void IOfficeCapture.RequireDesktop() => RequireOfficeDesktop();
@@ -101,4 +116,5 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }
         }
     }
+#endif
 }

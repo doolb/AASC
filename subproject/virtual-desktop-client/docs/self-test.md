@@ -1,5 +1,296 @@
 # 自测
 
+<a id="quic-tunnel-reverse-pf-20270102"></a>
+## 2027-01-02 · 双栈 QUIC 通用隧道（方案 A）与双向 TCP/UDP 反向端口转发（`00cd6b67ed3f` / `0.13.7 (21)` / Streamer `4ccc08be2e80`）
+
+- **Go 传输与三端编译**：
+  - `cd subproject/virtual-desktop-streamer && npm run test:office`：全通过（含 `TestRealPeer` 与 `TestRealTunnelPeer` 真实系统 UDP/IPv6 QUIC 8 通道双向验证）。
+  - `build:office` 成功产出 `win-x64`（`OfficeTransport.exe`）、`linux-x64`（`OfficeTransport`）与 `android-arm64`（`libaasc_office.so`）。
+- **宿主与客户端自动化验证**：
+  - `BrowserMediaSmoke`（`npm run test:browser-media`）：**64/64 通过**，新增 `ReverseForwardChecks` 使用真实 `OfficeTransport` 进程在真实 IPv6 QUIC 隧道上端到端验证 `PortForwardManager` ↔ `ForwardTunnelHost`：正向 TCP/UDP、反向 TCP/UDP（含收发字节统计）、反向端口冲突报错（`port_in_use`）、停用规则后远端监听立即释放、以及 `PortForwardRule` 方向与边界校验。
+  - `HostTests`（`npm run test`）：**1256/1256 通过**。
+  - `NativeDesktopSmoke`（`npm run test:native-desktop -- --unit`）：**21/21 零警告通过**（含 `AdbRelayChecks` 经双栈 QUIC 通道验证）。
+  - `LinuxUnifiedHost`（`npm run build:linux`）0 Error，Linux `BrowserMedia` + `OfficeTransport` 已原子同步至 `/home/as/.local/share/aasc/linux-unified/browser/`。
+  - Windows Streamer 一体安装器 `4ccc08be2e80`（`134,275,584 B`，SHA-256 `91c8972601d6e38c71a795a61633c1e088d87bc2f78f7a1da6ab9429ab8eec9f`）通过 `--verify-exe` 61 项（639 文件）与 `test:protocol`。
+- **三通道发布核验与 Note 8 升级**：
+  - Windows x64 `00cd6b67ed3f`（序号 `1798882372209`，593 文件，ZIP `95,847,932 B`，SHA-256 `83951f6d2f4277c81eebed56af101dc1693b2dac66e300d40955192040cc2923`），`/mnt/data/VDClient-Windows-x64-20270102-83951f6d2f.zip`；两套解压运行时通过 `verify-native-runtime.cjs`。
+  - Android arm64 `0.13.7 (21)`（APK `39,161,825 B`，SHA-256 `245b9f167367ec820a9fb6c3f8cebe5c4b65375cd01f4de9b84b60a7a359a4ee`，v3 证书 `c83a55a6…`），`/mnt/data/VDClient-Android-arm64-0.13.7-v21-245b9f1673.apk`。
+  - 已发布至局域网、备份目录（快照 `native-20270102-00cd6b67ed3f-v21` 与 `setup-quic-20270102-4ccc08be2e80`）与外网；`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端清单验签、HEAD 长度与服务端 SHA-256 全通过。
+  - Note 8（`192.168.1.6:5555`）原地覆盖升级至 `0.13.7 (21)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `245b9f167367ec820a9fb6c3f8cebe5c4b65375cd01f4de9b84b60a7a359a4ee` 与发布包完全一致。
+
+<a id="adb-relay-20270102"></a>
+## 2027-01-02 · Android 轻量 ADB 公网 UDP 转发（方案 B）与移除 Android 宿主（`658915848156` / `0.13.6 (20)`）
+
+- **单测与端到端隧道自测**：
+  - `npm run test:native-desktop -- --unit`：**21/21 通过**，新增 `AdbRelayChecks` 覆盖：`AdbRelayTcpBridge` 拒绝非回环与越权端口、允许 `127.0.0.1:<allowedAdbPort>`；完整本地模拟 Relay `/rendezvous/host` + `/rendezvous/data` + 真实 `SIPSorcery` WebRTC ICE/UDP/DTLS `ForwardTcp` 端到端回环收发验证（含 `WaitRuleRunningAsync` 竞态消除与会话关闭清理）；`DesktopSecurityChecks` 覆盖 `NativeRoute.AdbRelay = 7` 及手机线路精简与旧收藏兼容。
+- **编译与打包核验**：
+  - `npm run package:native`（携带 `AASC_LSFG_RESOURCES` 69 个 DXBC 校验）：0 Error，内置 `test:protocol` 通过，输出 `artifacts/native-ui-ck2o91`。
+  - `sh scripts/build-android.sh --release`：`0.13.6 (20)` 0 Error，合并 `AndroidManifest.xml` 确认仅注册 `com.aasc.vd.PhoneAdbRelayService`（`foregroundServiceType="0x40000000"` `specialUse`）且不含已移除的 `AndroidHostService` / `AndroidHostAccessibilityService`；APK 体积由 v19 `40,337,456 B` 瘦身至 `39,141,345 B`（减少约 1.2 MB）。
+- **发布核验与 Note 8 升级**：
+  - Windows x64 `658915848156`（序号 `1798880219140`，593 文件，592 增量对象，ZIP `95,946,515 B`，SHA-256 `8c0934e4bfd743ff56769b6b10e211f9d7c1661d7f98227428a21fad0eed0356`），`/mnt/data/VDClient-Windows-x64-20270102-8c0934e4bf.zip`。
+  - Android arm64 `0.13.6 (20)`（APK `39,141,345 B`，SHA-256 `3833041253150af1a9a4ca2acef59134569db6165b6e68722f35702946052ce4`），`/mnt/data/VDClient-Android-arm64-0.13.6-v20-3833041253.apk`。
+  - 已发布至局域网、备份目录（快照 `StreamerBackups/native-20270102-658915848156-v20`）与外网；`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端清单、HEAD 长度与载荷 SHA-256 校验全通过。
+  - Note 8（`192.168.1.6:5555`）经 `adb push` + `pm install -r` 原地升级至 `0.13.6 (20)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `3833041253150af1a9a4ca2acef59134569db6165b6e68722f35702946052ce4` 与发布包完全一致。
+  - 实机边界：手机端「共享本机 → 公网 UDP 转发」一键自动签发 `phone-host-identity` 与真实公网/跨网 WPF 连接该手机 ADB 画面待用户实机联调复核。
+
+<a id="adb-wakeup-control-20270102"></a>
+## 2027-01-02 · 传统 ADB 直连自动点亮、默认控制模式与拓扑容错（`b633b2b6f13b` / `0.13.5 (19)`）
+
+- **构建与单测**：
+  - `npm run build:phone-gateway` 编译新版 `Agent.java` + `MediaLane.java` 生成 `vd-adb-screen.jar` 与 `vd-phone-gateway.jar` 并核验通过。
+  - `npm run test:native-desktop -- --unit`：**21/21 通过**，新增校验 `NativeChoices.DefaultMode`（ADB 手机屏默认 `sdk`、ADB DeX 屏默认 `dex-keys`、手机网关默认 `view`）。
+- **打包发布与 Note 8 升级**：
+  - Windows x64 `b633b2b6f13b`（序号 `1798875189496`，593 文件，6 个增量对象，ZIP `95,819,922 B`，SHA-256 `5db93bd853048414b5f1396fbedad7356a5f94e3ba7175c9c207b68ebd5a0301`），`/mnt/data/VDClient-Windows-x64-20270102-5db93bd853.zip`。
+  - Android arm64 `0.13.5 (19)`（APK `40,337,456 B`，SHA-256 `4497cc5014e5b2078fad3261fb0ba8b4add096cd0620218956a138c1bac07416`，v3 证书 `c83a55a6…`），`/mnt/data/VDClient-Android-arm64-0.13.5-v19-4497cc5014.apk`。
+  - 已发布至局域网、备份目录（快照 `StreamerBackups/native-20270102-b633b2b6f13b-v19`）与外网；两套 WPF 解压运行时通过 `verify-native-runtime.cjs`；`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端 RSA-3072 清单验签、HEAD 长度与 `Client.Wpf.dll` 摘要全通过。
+  - Note 8（`192.168.1.6:5555`）推送并 `pm install -r` 覆盖安装至 `0.13.5 (19)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `4497cc5014e5b2078fad3261fb0ba8b4add096cd0620218956a138c1bac07416` 与发布包一致。
+
+<a id="android-host-rotation-original-20270102"></a>
+## 2027-01-02 · 跨端画面旋转、Android 无画面/点击修复与 Android 原协议宿主（`a95f575e6072` / `0.13.4 (18)`）
+
+- **单测与编译**：
+  - `npm run test:native-desktop -- --unit`：**21/21 通过**，新增校验 `VideoRotation.Normalize` / `InverseMap`（0°/90°/180°/270°/负角/超界角）与 `AndroidHostServer` 的 `0..1` 归一化及像素双模式 `MouseMove`。
+  - `Client.Wpf` Release：0 Warning / 0 Error；`DesktopWindowSmoke` Release：0 Warning / 0 Error；`Client.Android` Release（接入 `VirtualDesktop.Protocol.Core`）：0 Error。
+- **打包发布与 Note 8 升级**：
+  - Windows x64 `a95f575e6072`（序号 `1798867891083`，593 文件，6 个增量对象，ZIP `95,819,318 B`，SHA-256 `cd177fb8857b2633b8d3fd0a47ff6da863078abb3968db0d3c4be3f44c98c262`），`/mnt/data/VDClient-Windows-x64-20270102-cd177fb885.zip`。
+  - Android arm64 `0.13.4 (18)`（APK `40,333,360 B`，SHA-256 `1fce03427311817f4731ffecffabaa4c69671a2dcb037e2e83e2d1e11214e865`，v3 证书 `c83a55a6…`），`/mnt/data/VDClient-Android-arm64-0.13.4-v18-1fce034273.apk`。
+  - 已发布至局域网、备份目录（快照 `StreamerBackups/native-20270102-a95f575e6072-v18`）与外网；两套 WPF 解压运行时通过 `verify-native-runtime.cjs`；`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端 RSA-3072 清单验签、HEAD 长度与 `Client.Wpf.dll` 摘要全通过。
+  - Note 8（`192.168.1.6:5555`）推送并 `pm install -r` 覆盖安装至 `0.13.4 (18)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `1fce03427311817f4731ffecffabaa4c69671a2dcb037e2e83e2d1e11214e865` 与发布包完全一致。
+  - 实机边界：WPF 硬件 `VideoProcessorSetStreamRotation` 画面旋转、Note 8 横竖屏切换、Android 插件宿主出画与点击、以及 Android 原协议宿主（UDP `38850` + 四通道）待用户真机联调复核。
+
+<a id="android-host-vnclite-011-20270102"></a>
+## 2027-01-02 · VncLite 0.1.1 防闪烁发布与 Android VD 插件宿主（Phase 1）自测
+
+- **VncLite `0.1.1`（`serial=2027010202`）防闪烁修复与发布核验**：
+  - `npm run build:vnc-lite`：0 Warning / 0 Error，单文件 `2,632,192 B`，SHA-256 `140053ab414a136bc59dc91982685d589f958ad22553437bafd5f7e2e5ead320`。
+  - 原生 Windows `.NET Framework 4.7` 实机执行 `--self-check` 通过。
+  - `npm run package:update -- vnc-lite` 签名并发布至 `/mnt/data/VDVncLite-win-net47-0.1.1-140053ab41.exe`、局域网、备份目录及外网，`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端 RSA-3072 清单验签与全量 SHA-256 校验通过。
+- **Android VD 插件宿主（Phase 1）自动化验证**：
+  - `npm run test:native-desktop -- --unit`：**21/21 通过**，新增 `AndroidHostChecks` 验证 `PluginSampleWire` 编解码与真实 `PluginSessionClient` ↔ `AndroidHostServer` 回环互通（错误令牌拒绝、固定 UTF-8 令牌握手、顶层能力字段、`hostPlatform == "android"`、第二连接并发独占拒绝、`kind = 7` Annex-B 视频关键帧收发、标准 `input.send` 鼠标归一化/按键/文本、`input.androidNav` 导航键、`clipboard.text` 回执、`desktop.monitor` 切屏与 `StopMediaAsync` 心跳屏障）。
+  - `dotnet build src/Client.Wpf/Client.Wpf.csproj -c Release`：0 Warning / 0 Error。
+  - `dotnet build tests/DesktopWindowSmoke/DesktopWindowSmoke.csproj -c Release`：0 Warning / 0 Error。
+  - `Client.Android` Release（`net10.0-android36.0` `android-arm64`）：0 Error（6 条既有平台过时 API 警告），核验合并 `AndroidManifest.xml` 已正确注册 `com.aasc.vd.AndroidHostService`（`mediaProjection`）、`com.aasc.vd.AndroidHostAccessibilityService`（`BIND_ACCESSIBILITY_SERVICE` + `@xml/vd_host_accessibility`）与 `AndroidHostActivity`。
+  - **打包发布与 Note 8 原地升级**：
+    - Windows x64 `1532ea4926a1`（序号 `1798865681299`，593 文件，ZIP `95,818,820 B`，SHA-256 `fc392e1f39940f824f6f3ac739d01ccd9dfd657117a560c372e5ae7151f4ce57`），`/mnt/data/VDClient-Windows-x64-20270102-fc392e1f39.zip`
+    - Android arm64 `0.13.3 (17)`（APK `39,141,424 B`，SHA-256 `0c208a07f2ba3deea421d42d4ee5c0e1a094370285043fbdd21799f6bdbafba3`，v3 证书 `c83a55a6...`），`/mnt/data/VDClient-Android-arm64-0.13.3-v17-0c208a07f2.apk`
+    - 已发布至局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录（快照 `StreamerBackups/native-20270102-1532ea4926a1-v17`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`；两套 WPF 解压运行时通过 `verify-native-runtime.cjs`，`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端 RSA-3072 清单验签、HEAD 长度与 `Client.Wpf.dll` 摘要校验全通过。
+    - Note 8（`192.168.1.6:5555`）推送并 `pm install -r` 原地升级至 `0.13.3 (17)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `0c208a07f2ba3deea421d42d4ee5c0e1a094370285043fbdd21799f6bdbafba3` 与发布包完全一致。
+  - 实机边界：Android 端 `MediaProjection` 录屏编码推流至 WPF 工作台与无障碍服务点击/滑动控制已具备安装条件，待用户实机打开「共享本机 → 作为 VD 宿主（插件协议）」联调验证。
+
+<a id="native-workbench-vnclite-20270102"></a>
+## 2027-01-02 · WPF 工作台整合原生入口、VNC 剪贴板增强与 .NET 4.7 独立 VNC 轻量版
+
+- **共用层单测**：`npm run test:native-desktop -- --unit` 20/20 通过，新增验证本地/远端敏感文本一次性确认、取消后不重复弹窗、切换内容重新触发、失焦后过期确认失效、Tight JPEG 块拷贝与 RDP 读缓冲池化。
+- **编译校验**：`Client.Wpf`（`net10.0-windows` `win-x64`）、`DesktopWindowSmoke`、`VncLite`（`net471`）均 0 Warning / 0 Error；`WindowFusionSmoke` 0 Error。
+- **WPF 整合工作台隔离 Wine 验收**（`DesktopWindowSmoke.exe` 经 `cmd.exe /d /c`）：
+  - `vnc`：右侧「手动连接 → 连接方式」6 项切换、内嵌 VNC 表单、显示号换算、原生收藏合入「我的设备」列表、工作台 640×480 渲染、键鼠、IME 中文、双向 UTF-8 剪贴板、凭据管理器记住密码与取消清除全通过。
+  - `rdp`：工作台 RDP 1280×720 渲染、证书确认弹窗、记住指纹、输入与历史全通过。
+  - `phone`：隔离私网手机自带网关旧令牌拒绝、读双屏与预览、收藏不含令牌、ADB/反向网关切换端口保留全通过。
+- **`.NET Framework 4.7.1` 独立 VNC 轻量版实机自检**：
+  - 产物 `artifacts/vnc-lite/virtual-desktop-vnc-lite-win.exe`（`2,631,168 B`，SHA-256 `c47dc54b90174fb016681fb2e320a2d2aa4f2a91f08e8923be2c5fb9b78ed9f8`）。
+  - 在原生 Windows `.NET Framework 4.7+` 环境（零外部 DLL）执行 `--self-check` 通过：验证内嵌 GZip `BouncyCastle.Cryptography` 内存加载、连续 zlib 往返、SPKI RSA-3072 公钥解析、敏感文本一次性确认状态机、单文件 `.old`/`.new` 原子替换。
+  - 使用 `npm run package:update -- vnc-lite` 签发真实 `vnc-lite-update.json`（`serial=2027010201`，`version=0.1.0`），并在 Windows 实机调用 `LiteUpdater.VerifyEnvelope` 验签通过。
+- **三通道发布与 Note 8 原地升级**：
+  - Windows x64 `bce58d1db774`（序号 `1798863376042`，593 文件、6 个增量对象，ZIP `95,804,407 B`，SHA-256 `44a40ce3bf18ae2cb5605b82e46f78b45b2b1347d5beba155caee9cf13740cd7`）
+  - Android arm64 `0.13.2 (16)`（APK `39,112,673 B`，SHA-256 `585c9c6276bc0f32d965b348c31e41f072d8a4b27e5f97b4889b0d663b5b8f45`，v3 证书 `c83a55a6...`）
+  - `.NET 4.7` VNC 轻量版 `0.1.0`（序号 `2027010201`，`2,631,168 B`，SHA-256 `c47dc54b90174fb016681fb2e320a2d2aa4f2a91f08e8923be2c5fb9b78ed9f8`）
+  - 已同步至 `/mnt/data/`、局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录（快照 `StreamerBackups/native-20270102-bce58d1db774-v16` 与 `VncLite/updates/`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`；两套 WPF 解压运行时校验、外网服务端 18 路径 SHA-256、`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 的三份签名清单验签与文件/Range 校验全通过。
+  - Note 8 执行 `adb install -r` 由 `0.13.1 (15)` 升级至 `0.13.2 (16)`，`firstInstallTime=2026-11-25 22:59:29` 不变，回读机内 `base.apk` SHA-256 为 `585c9c6276bc0f32d965b348c31e41f072d8a4b27e5f97b4889b0d663b5b8f45`，与发布产物完全一致。
+
+<a id="native-routes-20270102"></a>
+## 2027-01-02 · 精简原生连接线路（Windows `c1f87a5427fd` / Android `0.13.1 (15)`）
+
+本次变更涉及 `NativeProfile.cs`、`NativeConnectWindow.xaml(.cs)`、`NativeDesktopActivity.cs(.Validation.cs)`、`MobileLanActivity(.Gateway).cs` 与 `Client.Android.csproj`（`0.13.1 / v15`）。
+
+### 单元测试与协议/窗口回归
+
+- `npm run test:native-desktop -- --unit`：20 组全通过，覆盖按协议筛选线路、TCP/ADB 端口分开保留、ADB 地址/全角冒号解析、非法地址拒绝、旧线路枚举编号与收藏兼容。
+- `npm run test:native-relay -- reverse`：隔离网络命名空间反向信令 UDP 直达往返 65,539 字节通过。
+- WPF 隔离窗口验收（临时 Wine 前缀，使用 `cmd.exe /d /c` 运行正式程序集，解决直接运行 Wine 断言通过后以 `-9` 退出的已知问题）：
+  - `vnc` / `rdp`：表单线路项、协议切换清密码、VNC 显示号换算、旧收藏回读、像素呈现、键鼠输入、历史记录与 VNC 双向 UnicodeText 剪贴板全部通过。
+  - `phone`：隔离私网下手机自带网关旧令牌拒绝、正确令牌读双屏/预览、修改地址重置登录、收藏不含令牌及 ADB/反向网关切换端口保留全部通过。
+- `npm run test:native-runtime`：7/7 通过；`npm run test:update`（`UpdateSmoke`）：取消、损坏文件、验签、路径、增量复用、跨源续传、ZIP 兜底、回滚与文件保留全通过。
+
+### Note 8 真机验收边界
+
+- 在 Note 8（`192.168.1.6:5555`，DeX 显示器 2）使用独立验收包 `com.aasc.virtualdesktopclient.validation` 执行 `scripts/test-native-android.py --dedicated-page 192.168.1.6:5555 2 mobile vnc rdp`：
+  - `mobile` 两轮均通过，覆盖真机 `CheckRouteForm()`（VNC/RDP/scrcpy 线路项、ADB 地址与默认 5555、手机令牌清除、旧收藏回读）、Keystore 凭据与 `MobileChecks.Test`。
+  - `vnc` 两轮均成功建立连接并绘制 `640×480` 画面，但在等待窗口焦点阶段因同机并发的 `games-daily` 正在操作主屏（`com.netease.android.cloudgame`）持续拉回系统焦点而报 `focus 640x480` 超时，导致后续 `rdp` 未继续执行。本轮未修改 `NativeDesktopActivity.Viewer.cs` / `RfbClient.cs` / `RdpClient.cs`，其真机 `vnc`/`rdp`/`nla` 回归沿用 v14 验收记录。
+  - 测试结束后确认 `com.aasc.virtualdesktopclient.validation` 已卸载，`adb forward --list` 为空。
+
+### 发布核验与 Note 8 升级
+
+| 产物 | 版本 / 序号 | 字节 | SHA-256 |
+| --- | --- | ---: | --- |
+| Windows x64 ZIP | `c1f87a5427fd` / `1798859550950` | 95,802,258 | `c35b90ac8944bb8511800f482da3e35dbab9e72bf726c0f1e5cecc4bdc3c79ec` |
+| Android arm64 APK | `0.13.1` / `15` | 39,108,577 | `75983665cd8b18e06d3cdbfc9a39745d2344233f035a9775ab25b2452f7456d2` |
+
+- Android Release APK 通过 `apksigner` v3 签名校验（证书摘要 `c83a55a60cb3a85d763c558a41c453bcf1e3d7a997b56f1cfb970daddc198cf6`），`aapt` 确认包名 `com.aasc.virtualdesktopclient`、`arm64-v8a`、`0.13.1 (15)`。
+- 已发布至局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/`（含快照 `StreamerBackups/native-20270102-c1f87a5427fd-v15`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`（5 个 Windows 增量对象 + 完整 ZIP/APK + 签名更新清单 + `manifest.json`）。
+- 两套解压客户端目录（`build/virtual-desktop/client/wpf-win-x64` 与 `NativeWpf/client`）通过 `verify-native-runtime.cjs` 校验；外网服务端 14 路径 SHA-256 及 `http://120.79.245.103/mnt/virtual-desktop/`、`https://c.aasc.us/mnt/virtual-desktop/` 的 RSA-SHA256 清单验签、5 个增量对象与 `Client.Wpf.dll` 全量 SHA-256、大包 Content-Length 与首/中/尾 Range 校验通过。
+- Note 8 正式版执行 `adb install -r` 由 `0.13 (14)` 原地升级至 `0.13.1 (15)`，`firstInstallTime=2026-11-25 22:59:29` 保持不变，回读机内 `base.apk` 的 SHA-256 为 `75983665cd8b18e06d3cdbfc9a39745d2344233f035a9775ab25b2452f7456d2`，与发布文件完全一致。
+
+<a id="native-release-20270102"></a>
+## 2027-01-02 · 桌面密码、VNC、RDP、手机共享和直连
+
+本次使用 Windows x64 `565709c9cc66` 与 Android arm64 `0.13 (14)`。测试只使用隔离桌面、临时凭据、回环协议服务和机主同意的 Note 8 真机专用页。未使用 Android 模拟器，没有替机主点系统授权弹窗。
+
+### 连接与凭据
+
+- `npm run test:native-desktop -- --unit` 共 19 组通过。覆盖 VNC 自动协商、RDP 有效期与指纹变化、VNC/RDP 默认不保存、首帧保存、切换地址或账号不复用、主动清除、删除、编辑后忽略旧连接回调。另测 ADB 地址与独立身份及媒体和授权边界。
+- `python3 -B scripts/test-native-vnc.py` 和设置 `VD_TEST_TUNNEL=1` 后的网关回归，各 6 种模式通过。包括 X509Vnc、TLSVnc、回环 VncAuth 及对应的自动选择。直连的未知证书及名称不符均停止。隔离 Xvnc、Qt 输入框验证 `中文𠮷` 和双向 UTF-8 文本。现有 `:1` 的 `SendPrimary` 关闭，`SendCutText` 与 `AcceptCutText` 开启，不读取其画面或剪贴板。
+- `python3 -B scripts/test-native-rdp.py` 通过直连、错误指纹、未知证书、禁止 NLA 降级、NLA 成功登录和指定目标网关 6 组。使用仅限测试 Unix 套接字的 FreeRDP 示例服务和合成账号。
+- 最终 ZIP、外网单独文件与窗口验收加载的 `Client.Wpf.dll` 摘要一致。`scripts/test-native-window.py` 在临时 Wine 用户中通过 VNC、RDP、NLA 及独立的 `phone` 场景。验证密码开关、只收藏不写入、可见画面、系统凭据回读、取消勾选、证书对话框、中文提交、剪贴板菜单、旧令牌拒绝及双屏列表。使用本轮测试证书检查记住指纹，只在隔离环境操作。
+- 第二轮用临时窗口测试程序加载同一份发布 DLL。第一次连接后关闭窗口，新建设备，检查开关关闭且不回显密码。再选回原收藏，检查开关和留空提示，密码框保持空白。VNC、RDP 和 NLA 均第二次建立真实回环连接并收到首帧，随后取消保存。初次直接运行 Wine 在 VNC 断言完成后异常退出，改由同一隔离环境的 `cmd.exe /d /c` 启动，三种场景均完整退出，返回码为零。
+- Note 8 上 `scripts/test-native-android.py --dedicated-page <已授权设备> 2 cross video vnc rdp nla mobile encoder shell` 全部通过。验收包在自己的私有目录和 Keystore 中验证两种密码的保存、回读和清除。输入法使用组合和提交事件，剪贴板使用受控文本，未读取用户的系统剪贴板。测试包使用独立包名，日常版没有测试入口。
+
+### 手机与 DeX
+
+- `VD_PHONE_ENDURANCE=1 npm run test:phone-lan` 在独立私网进行真实计时。等待 212 秒再登录，连续连接 1810 秒，切屏、释放、重新认证均通过。普通断开、突然掉线、错误令牌及放弃查屏后的重连由共用层另测。未把这段计时当作真机续航或外网吞吐测试。
+- `scripts/test-adb-dex.py --dedicated-page <已授权设备>` 用已授权的 ADB 工具启动随包助手，枚举到 2220×1080 内屏与 1920×1080 外接 DeX，两次读取一致。专用页采用 1024×576 的 H.264 测试流，色块、鼠标点击和键盘回执通过。未验证接收端独立调试密钥的首次系统授权。未复用电脑私钥。
+- 用最终 WPF 组件在独立网络连接 Note 8 验收包。前一轮 Wine 原生解码线程关闭超时。隔离软件图形环境复测正常退出，拒绝旧令牌、读取测试屏、收到 384×216 AVC 关键帧，关闭后再次要求令牌。FFmpeg 验证色块通过。没有验证原生 Windows 的 GPU 硬解、真实域策略或公网手机直连。
+- Note 8 原地覆盖 0.12.1（13）至 0.13（14），首次安装时间保持不变。回读的安装包与发行文件摘要相同。独立验收应用、专用测试页与本次 ADB 端口映射已清除。
+
+### 升级与独立检查
+
+- `npm run test:update` 通过验签、路径、取消、损坏文件、增量复用、跨源续传、完整包回退、回滚与文件保留。再对 `73be0023bd2a` 和 `6b4bd95274ea` 的临时副本运行 `UpdateSmoke`。客户端加载实际更新源，分别获取 5 项 15,336,327 字节及 11 项 24,805,810 字节，应用后全量核验 `565709c9cc66`，再查无后续更新。Android 同一更新器通过 v14 下载校验。`npm run test:native-runtime` 7 项通过。
+- `scripts/test-unified-entry.cjs` 仍未通过。全量扫描 372 个文件，在既有的 `NativeVideoWindow.Display.cs`、`MainActivity.cs`、`UnifiedActivity.Display.cs` 中共命中 5 处办公显示切换消息，均早于本轮修改。保留原检查与既有功能。
+
+### 发布回读
+
+批次 `native-20270101-565709c9cc66-v14` 于 1 月 1 日构建，跨零点发布。Windows 序号 `1798818712639`。发布前逐项比对签名更新、正式目录、ZIP 与独立验收加载的程序集。Android Release 使用既有本地 Android Debug 证书，通过 v3 验签，核对嵌入程序集、屏幕助手和包名，排除验收入口与 Shizuku。APK 打包保留平台过时 API 的 6 条现有警告。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 ZIP | 95,802,241 | `45d7b01ca6ea2dfc36a1e3e11c80126de6fedf66a12a7af50072c7a71d4a5a3c` |
+| Android arm64 0.13（14） | 39,108,577 | `5a52caa74fb8ad070f2687803ca95f5d4072ca603f89c62b52f4f10e32670b95` |
+| USB 共享启动器 4.1 | 747,363 | `08b61d6a456f782d5500fc2982e1e4d14f27ddf92c5ac3d5ec93e36ec5bd673d` |
+
+- 使用客户端内置公钥分别核对 HTTPS、备用 IP 和局域网的两份签名清单。外网 HTTPS 完整回读 24 项，包括固定下载、按摘要命名的升级包、11 项差异文件和 APK 别名。备用 IP 对清单及小文件完整比对，对其余文件核对长度及首、中、尾字节区间。下载站直接核验 13 项文件和 592 个独立更新对象。
+- 局域网完整回读原有 31 个路径，另核验新增 PDF 和更新后的校验表。备份目录 `/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/AASC/Tools/StreamerBackups/native-20270101-565709c9cc66-v14` 的 `SHA256SUMS.txt` 包含 8 个文件。两套当前客户端目录均通过自包含运行时检查。新旧批次并存，下载目录之外保留上个版本供回滚。
+
+<a id="native-desktop-20270101"></a>
+## 2027-01-01 · 原生设备、手机共享和办公性能
+
+[使用入口](usage.md#连接-vncrdp-和-android-手机) · [RFB 和 RDP](spec/native-vnc-rdp.md) · [手机网关](spec/scrcpy-forward.md) · [手机主动共享](spec/mobile-lan.md) · [手机自带网关](spec/phone-gateway.md)
+
+### 隔离协议和网关回归
+
+```sh
+# 在 virtual-desktop-client 目录执行。要求先构建网关内置的 DeX 键盘和客户端原生库
+npm run test:native-desktop -- --unit
+npm run test:phone-lan
+VD_TEST_FREERDP_SOURCE=/path/to/FreeRDP-3.35.1 npm run test:native-desktop -- --stress
+AASC_TURNSERVER=/path/to/turnserver npm run test:native-relay
+npm run test:native-pixels
+```
+
+- .NET 10、Linux x64、TigerVNC 1.16.2。脚本默认使用临时证书、临时 X11 显示与回环服务，不连接已有桌面或真实手机。RDP 的 NLA 成功用例还需要本机已准备好的 FreeRDP Sample 源码。转发测试需允许用户、网络和 PID 名字空间，TCP 中继用例用本地 coturn。
+- RFB 对照 TigerVNC。直连和授权网关分别覆盖回环 VncAuth、TLSVnc、X509Vnc，核对真实首帧和连续更新、按键、鼠标与双向 UTF-8。确认未知证书或主机名不匹配在首帧前拒绝。单元测试补测 Raw、重叠 CopyRect、Tight、ZRLE、跨行、边缘瓦块、分辨率、Fence、畸形长度和索引。
+- 剪贴板覆盖能力协商、手动和自动、传统 Latin-1、失焦和旧响应、回声、受保护信息、超限和非法字节。TigerVNC 的 Z_SYNC_FLUSH 与完整的 Z_FINISH 分别处理。旧服务不支持扩展时拒绝中文，不把中文替换成问号。
+- RDP 用 FreeRDP Sample 真实握手、800×600 画面、指针和键盘回执，检查未知证书、指纹错误、NLA 防降级、NLA 登录和网关连接。Linux 测试使用本机库。Windows x64 和 Android arm64 各有原生库，打包保留许可证。
+- 目标网关覆盖本地登记、授权、列出、停止、撤权和移除，错误身份不可见目标。独立的临时网络使用 65,539 字节往返，对照目录直连、反向信令、跨两侧 NAT 的 ICE 直达、TURN UDP 和 TURN TCP，不连接生产目录。
+- scrcpy 4.1 覆盖字节一致性、分片、主画面和预览、格式切换、禁止向预览输入、焦点或镜像变化、预览退出、SDK、UHID 及 DeX 各组合。合成设备连续交替主屏 20 次，共 40 个独立编码会话。另注入 ADB 列表、解除映射、删除文件各一次瞬时错误，确认只回收本轮占用并保留无关记录。合成 Opus 包仅验证数据传输。
+- 手机直连覆盖双向 TLS 指纹校验、错误身份、未打开不采集、拒绝桌面通道和控制升级、H.264 尺寸变更、呈现回执及端口回收。
+
+- 手机自带网关用独立回环的测试助手、两张 TLS 证书和合成的三屏拓扑，通过协议互拒、错误线路后继续监听、屏幕角色过滤、控制和预览越权拒绝、档位与拓扑校验、双路原流、合成 Opus、SDK 事件、主动切屏时强制抬键以及普通断开后结束。代码在 `tests/NativeDesktopSmoke/GatewayChecks.cs`。附加 `VD_PHONE_LONG_SWITCH=1` 后，实际保持 185 秒的测试连接并成功切屏，超过首次连接 3 分钟期限。
+
+### 窗口与实机
+
+- Windows x64 在 Linux 的独立 Wine 环境中执行 `scripts/test-native-window.py`，WPF 连接表单、VNC、RDP、NLA 画面、输入、记录和 VNC UnicodeText 双向剪贴板通过。使用专属测试桌面、临时证书、WinPR 认证与仅用于 Wine 的运行库。未用原生 Windows 域策略、真实 GPU 或真实 Windows 剪贴板复验。
+- SM-N9500，Android 9。只读网关双路真机解码，HDMI DeX 逻辑显示器 2 为 1920×1080，显示器 4 当时为镜像。收到 1280×720 主画面 127 帧和 1024×498 内屏预览 11 帧，合计 1,407,122 字节。按收到的帧数记录，未将其作为每秒帧数。未保存画面。`scripts/test-native-input-probe.py` 仅在已授权的专用测试页验证定点单击、UHID 相对移动及配套 DeX 键盘的 A 键回执。该设备上单独用 UHID 键盘未收到预期按键，已禁用该组合。
+- Android 正式包与验收包相互独立。仅得到机主明确授权后才可构建 `-p:VdTestProfile=true` 并运行 `scripts/test-native-android.py --dedicated-page 序列号 显示号 shell encoder mobile vnc rdp nla video`。Note 8 只用合成页、专属回环服务和进程内文本。测试包括一次性码的错误和重复兑换、假视频源、编码 Surface 的横竖尺寸、双向 TLS、VNC 中文、RDP 和 NLA 登录、两个 H.264 解码器。手机实机没有代点系统投影确认、操作其他应用或访问用户剪贴板。
+- `npm run test:phone-lan` 在隔离 Linux 网络中以 `192.168.226.11` 为查看端源地址、`192.168.226.10` 为网关，使用真实的 `NativeProfiles`、TLS 和手机协议配合测试数据，验证错误身份被拒绝、读目标、收藏重载、读屏幕、双路传输、释放输入和切屏。脚本只在无物理接口的命名空间内绑定测试地址。这是协议互操作测试，未测两台设备之间的无线吞吐。
+
+### 令牌直连和真机回归
+
+- 最终发布目录 `73be0023bd2a` 与 ZIP 的 `Client.Wpf.dll` 字节一致。将该程序集和发布文件放在临时空白环境中，用隔离窗口程序单独复测。前一次窗口退出时 Wine 被中止，单独复跑后进程正常结束。手机令牌错误拒绝与正确读双屏、预览、地址变化、收藏不含凭据通过。VNC 的中英文复制、输入、历史、画面及 RDP / NLA 通过。手机连接页截图与交付指南中的图像逐字节一致。
+- `tests/NativeRenderSmoke` 已补齐当前渲染、窗口几何和诊断依赖，更新 `Present` 调用，新增 384×216 手机规格。Windows x64 Release 独立工程编译成功，未用的输入和计数回调保留 6 条 CS0649 提示。在独立 Wine / Xvnc 中分别用 Windows 发布包的 `Client.Wpf.dll` 和单独构建的呈现检查执行 NV12 灰阶，两者结果一致。`ID3D11VideoDevice.CreateVideoProcessorEnumerator` 返回 `0x80004001 E_NOTIMPL`，没有成功呈现图案。WPF 的手机验证止于收到视频并经外部解码器验证色块。原生 Windows 显卡、真实域和无线直连待硬件复核。
+- 原生 Windows 复测可在有显示的桌面上运行 `npm run publish:test:render`，随后执行 `artifacts\native-render-smoke\NativeRenderSmoke.exe "$env:TEMP\vd-render-result.json"`，查看六项灰阶结果。使用独立测试桌面，保证测试窗口可见，避免其他窗口遮挡采样区域。
+- 在机主授权的 Note 8 真实专用页，用 `VD_TEST_WPF_EXE` 指向交叉编译的 Windows x64 验收程序，运行 `scripts/test-native-android.py --dedicated-page <已授权设备> 2 wpf cross mobile encoder`。真机测试包为 0.12.1，Android 9。只提供由本进程 EGL 和 MediaCodec 生成的固定色块。手机监听回环地址，通过本轮临时 ADB 映射在隔离私网与 WPF 通信。
+- WPF 实际窗口在 Wine 中先用保存前的旧令牌请求，被拒绝且没有列表。含中文、表情和首尾空格的正确令牌成功读屏。点击连接后接收到 384×216 AVC 关键帧，FFmpeg 解码核对尺寸、色度和亮度通过。收藏没有令牌，查看窗口关闭后再次连接要求重新输入。Wine 未确认 Windows 的 Media Foundation / D3D11 呈现。没有对真实 Wi-Fi 吞吐量、原生 Windows 硬件或其他应用内容作出推断。
+- 同一轮 Linux 桌面客户端使用相同的新版接收代码完成读屏、视频解码、关闭确认，手机自身的令牌更换、错误认证、系统 TLS、编码器测试通过。测试后验收包数量、临时映射数量和共享服务数量均为零。
+- 使用 `npm run publish:test:desktop-window` 生成 Windows x64 隔离窗口程序。`python3 -B scripts/test-native-window.py <DesktopWindowSmoke.exe> phone` 在私有网络中验证旧令牌拒绝、正确令牌读回内屏与 DeX、只读默认、预览与收藏，修改地址立即丢弃登录。WPF 窗口在 Wine 中实测通过。`vnc rdp nla` 用另一轮隔离环境回归输入、画面、历史和 VNC 双向中文，通过。
+- 桌面手机线路使用已有的 Bouncy Castle TLS。限制每次写入的片段大小与 5 秒截止时间，停止输入时允许已经开始的片段写完。私有双地址环境连续五轮，每轮分别验证只读和控制、两路画面、音频分路、抬键及切屏。所有关闭回执均通过。
+
+- 手机连接令牌与插件设置使用相同的 UTF-8 字节语义。短值、长值、中文、增补平面字符、仅空格、首尾空格、空值拒绝、消息上限和更换后拒绝旧值均通过。未登录时不能获取目标。令牌通过后绑定接收端，本轮即使知道令牌也不能中途改用另一台设备。证书验证自动完成。
+- `npm run test:phone-lan` 在仅有回环设备、两枚独立私网地址的环境中，通过实际手机网关、设备档案和客户端登录。检查主屏和预览、音频分路、控制释放、切屏、只读与控制授权隔离、历史中无登录材料。此项使用协议测试数据。
+- 在获准的 SM-N9500 真机独立验收包中，使用 `scripts/test-native-android.py --dedicated-page <已授权设备> 2 cross mobile encoder`。内屏关闭时专用页无法进入前台，未唤醒设备，改在已连接的 DeX 专用页执行。使用 Android Keystore 更换、重读和清除测试令牌，旧值被拒绝。新值含中文、表情和首尾空格。手机通过实际局域网共享代码提供本机编码器生成的 384×216 测试色块。Linux 桌面端使用和 WPF 共用的 `NativeProfiles`、`NativeSession` 完成自动读目标和屏幕、开启只读媒体、解码、检查历史和关闭确认。第一次外部解码器冷启动超过 15 秒，预热后在原时限内通过。
+- 传输经临时专用通道从隔离私网送到真机回环监听，没有对用户家庭网络开放共享端口，没有采集其他应用画面、替用户授权或发送输入。专用包已卸载，回读临时映射与共享服务数均为零。此项没有实际 Windows 显卡或 Wi-Fi 直连测试结果。
+
+### Note 8 本机 ADB 网关与 DeX 专用页
+
+仅在机主已授权安装和测试时使用 `scripts/test-native-android.py --dedicated-page 序列号 0 gateway`。此项独立运行，要求内屏 0 发起、DeX 2 作为测试画面。任何授权确认都由机主本人操作。验收脚本会检查目标型号、两页独立包名、旧调试弹窗、前台焦点、测试页位置和输入次数。外屏专用页没有网络权限，测试用例只编译到 `VdTestProfile` 验收包。
+
+在 SM-N9500、Android 9、HDMI DeX 的真机上，通过独立安装的验收包检查了本机网关。手机内屏上的 VD 使用自己生成的私有调试密钥，机主本人核对系统弹窗后允许一次。手机通过 `127.0.0.1:5555` 启动随包助手和原版 scrcpy-server 4.1。网关只授权 DeX，接收端与发送端在手机内部用互验的两张证书通信。读取逻辑屏 2，选择 `dex-keys`，在设备内解码出 1024×576 主画面，中心测试色块亮度 Y=148，色度也在预期范围。测试页分别收到一次点击和 A 键抬起。没有采集内屏、保存图像、读写系统剪贴板或向其他应用发送输入。
+
+电脑仅负责安装和收集测试回执，未用它的密钥启动网关或中转测试视频。确认关闭握手后，两个临时包、转发映射、回环 ADB 连接、助手、临时资源均已退出或删除。机主预置的 DexMouse 保留。验收调用共享服务使用的网关代码，未在用户网络开放端口，未代替机主授予系统录屏权限。这次不覆盖两个独立物理终端间的 Wi-Fi 质量或正式包的通知交互。
+
+首次从外屏请求调试，确认窗口出现在 DeX 中央。已过期的系统窗口一度被复用，系统拒绝旧指纹。关闭遗留窗口后，从内屏重新发起并由机主核对新指纹，授权成功。验收前先排除未处理的系统窗口，日常版提示检查内外屏。日常版会单独生成密钥。
+
+### 本机负载和流量复测
+
+```sh
+dotnet build tests/NativeDesktopSmoke -c Release
+dotnet build tests/OfficeLocalSmoke -c Release
+dotnet build ../virtual-desktop-streamer-rebuild/tools/LinuxUnifiedHost -c Release
+npm run test:native-vnc-perf
+npm run test:native-vnc-perf -- --viewers office-economy --scenes idle drag scroll
+npm run test:native-vnc-perf -- --viewers office-economy office-balanced office-lossless --scenes gears
+```
+
+在 Linux 运行，需 TigerVNC、X11 工具、Python 和 Tk、glxgears、ss、unshare、ip 与 libturbojpeg。本次用临时 Xvnc 回环桌面 1920×1080、60 Hz、合成场景，禁用剪贴板。办公宿主使用临时账号、随机本轮令牌、新网络名字空间、ClearRfx 和同一套 OfficeCanvas 解码逻辑。不同样本不同时运行同一桌面。无真实用户内容。与当前工作中的 `:1` 分开，没有把其他会话流量算进去。
+
+CPU 来自各进程 /proc 时间增量，单核满载为 100%，未包含场景应用、其他后台程序、TigerVNC 查看器的第二块独立显示桌面。服务器侧 TCP 的 bytes_acked、bytes_received 分别是到客户端、回服务器的有效负荷，含实际协议开销，未计 IP、链路层和重传。TigerVNC 用真实查看器，VD 两种模式测到内存帧缓冲完成为止，不包括 Windows 或 Android 窗口、显示器和音频。VD 帧数为收到并合成的画面更新，应用 FPS 为 glxgears 自报，两者分别统计。各列取三轮中位数，预热 10 秒，每轮再取约 60 秒。在有并发工作负载的主机上测量，用于比较这组场景和档位，不能直接推算其他分辨率、广域网或硬件的结果。
+
+#### 实际桌面 `:1` 的轻负载记录
+
+同机 1920×1080，预热后错开采样。使用当时的自然桌面变化，没有运行齿轮或合成输入。现有 VD 宿主此次没有报告该显示，另起相同代码的临时 LinuxUnifiedHost 绑定 X11 `:1`，用提供的令牌验证，隔离网络并关闭剪贴板。未修改正在运行的宿主。临时客户端只在内存中合成，未保存画面。
+
+| 方式 | 采样秒数 | Xvnc CPU % | 办公宿主 CPU % | 客户端 CPU % | 下行 kbps | 上行 kbps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TigerVNC | 61.33 | 0.10 | — | 0.03 | 1.927 | 1.143 |
+| VD 办公省流 | 60.04 | 0.12 | 4.03 | 1.52 | 1.560 | 1.338 |
+
+办公首帧约 1.07 秒，稳定期每秒 2.03 次更新。额外的 RFB 刷新保持连接在稳定期没有图像字节。此处为轻负载的一轮结果，不代表两种模式的峰值。下表的齿轮、滚动和拖窗来自独立的可重复场景。
+
+<a id="vnc-local-performance"></a>
+#### 独立桌面每组 3 轮中位数
+
+| 场景 | 查看方式 | Xvnc CPU % | VD 宿主 CPU % | 查看器 CPU % | 下行 kbps | 上行 kbps | 画面更新 Hz | 应用 FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 空闲 | TigerVNC | 0.00 | — | 0.00 | 0.00 | 0.00 | — | — |
+| 空闲 | VD 内置 VNC | 0.00 | — | 0.02 | 0.00 | 0.00 | 0.00 | — |
+| 空闲 | VD 办公 · 极致省流 | 0.02 | 1.75 | 0.52 | 0.48 | 0.05 | 0.00 | — |
+| 拖窗 | TigerVNC | 4.63 | — | 2.78 | 32.40 | 17.41 | — | — |
+| 拖窗 | VD 内置 VNC | 4.09 | — | 5.01 | 29.61 | 18.13 | 29.04 | — |
+| 拖窗 | VD 办公 · 极致省流 | 3.82 | 11.93 | 4.61 | 3560.77 | 2.32 | 3.56 | — |
+| 滚动 | TigerVNC | 24.67 | — | 9.46 | 7677.92 | 8.07 | — | — |
+| 滚动 | VD 内置 VNC | 26.19 | — | 3.93 | 3930.94 | 5.78 | 9.13 | — |
+| 滚动 | VD 办公 · 极致省流 | 9.13 | 7.54 | 2.88 | 1128.02 | 2.51 | 3.86 | — |
+| 齿轮 | 无连接 | 0.05 | — | — | 0.00 | 0.00 | — | 1.00 |
+| 齿轮 | TigerVNC | 12.96 | — | 5.98 | 2847.92 | 35.95 | — | 61.73 |
+| 齿轮 | VD 内置 VNC | 19.08 | — | 6.43 | 2378.07 | 37.23 | 59.74 | 61.59 |
+| 齿轮 | VD 办公 · 极致省流 | 3.79 | 7.82 | 2.15 | 927.17 | 11.75 | 18.22 | 61.82 |
+| 齿轮 | VD 办公 · 均衡办公 | 3.98 | 10.29 | 3.06 | 1485.85 | 19.11 | 29.56 | 62.19 |
+| 齿轮 | VD 办公 · 无损高清 | 4.37 | 19.06 | 5.00 | 2769.32 | 36.06 | 55.78 | 62.29 |
+
+拖窗和滚动均为 960×620 合成文本窗口。VNC 的局部移动与办公的大面积变化编码开销差别很大，滚动时各方帧数也不同。不能只凭码率判定编码效率。齿轮窗口 300×300。TigerVNC 没有采集查看器呈现帧率，表中留空。无连接时应用降为约 1 FPS。LinuxUnifiedHost 现有 Xvnc 刷新保持在 18 轮办公测试中均已启动，稳定采样期该 RFB 连接双向字节增量均为 0。办公三档基础间隔 50、33、16 毫秒，在等待回执及大面积更新时可以更慢。无损档实收范围 52.97–60.61 Hz。
+
+独立像素基准把每帧 960×620 的固定输入连续解码，每组 72 帧，三次取中位数。优化前后校验值一致。每帧进程 CPU 毫秒，ZRLE 游程从 7.033 降至 1.546，ZRLE 原色从 12.177 降至 3.805，Tight 从 5.313 降至 3.814，Raw 从 3.140 降至 2.594。这里不含网络和呈现。
+
+<a id="vnc-unicode-20270101"></a>
+## 2027-01-01 · TigerVNC 原生中文剪贴板隔离基线
+
+[设计](design/native-vnc-rdp.md) · [剪贴板伪代码](spec/native-vnc-rdp.md) · [验收](task/20270101_1316_原生VNC和RDP客户端设计.md)
+
+Linux TigerVNC 1.16.2。服务端与查看器分别使用临时 X11 桌面，独立认证、仅回环连接。通过 xclip 在两端写入人工文本并读取目标 CLIPBOARD 的 UTF8_STRING，逐字节比较。不读取或改写用户桌面剪贴板。记录仅覆盖本机 Linux TigerVNC 软件，未验证 VD、Windows 或 Android 实现。
+
+- 查看器有焦点。ASCII、简体中文和标点、汉字与表情和换行及 Tab、26001 字节长文本，两个方向各四项，8/8 一致。两端日志均显示剪贴板能力协商。
+- 保留默认 SendPrimary 时，服务端仅改变 PRIMARY 即可把接收端 CLIPBOARD 改成新选区。仅在临时 Xvnc 设置 SendPrimary=0，SetPrimary 仍开。验证接收端保留原复制内容，显式更换 CLIPBOARD 后正常同步，双向 8/8 复测通过。
+- 独立焦点窗口复测。查看器失焦时远端更新未在重新聚焦后补到本地，远端重新复制后恢复。本地在失焦期间复制的内容则在查看器重新获得焦点后传往远端。焦点测试通过 X11 当前焦点 ID 与查看器日志交叉核实。
+- 基线测试时 `:1` 的 SendCutText、AcceptCutText、SendPrimary、SetPrimary 均为 on，MaxCutText 为 262144。随后经确认关闭 SendPrimary，其他三项保持 on。以上现象不能自动确定用户实际客户端的故障原因。
+
 <a id="remote-taskbar"></a>
 ## 2026-12-30 · 融合时自动隐藏远程 Windows 任务栏
 

@@ -1,11 +1,152 @@
 # 变更记录
 
+### 2027-01-02 · 双栈 OfficeTransport（IPv6+IPv4 QUIC）通用隧道与 TCP/UDP 反向端口转发
+
+- ✅ [2027-01-02] 为 Windows 与 Linux 宿主统一接入 `OfficeTransport`（`pion/ice/v4` IPv4+IPv6 全网卡 + QUIC TLS 1.3）通用隧道模式，并扩展 `ForwardTunnelHost` 支持双向（正向 + 反向）TCP/UDP 端口转发。
+  - Go 传输层：`tools/OfficeTransport/{endpoint.go,main.go,tunnel.go,transport_test.go}` 新增 `Mode = "tunnel"`（8 条独立单向 QUIC 流 `30–37`，与办公模式零冲突），重编 `win-x64`、`linux-x64`、`android-arm64` 三端产物并全通过 `npm run test:office`（含 `TestRealTunnelPeer`）。
+  - 宿主网关与插件：`plugins/RemoteGamepad/{RemoteMessages.cs,RemoteGamepadPlugin.cs,OriginalTunnelSession.cs,WebRtcBridge.cs}` 与 `tools/BrowserMedia/{BrowserMedia.csproj,OriginalTlsGateway.cs,OriginalTunnelProgram.cs,OriginalTunnelPeer.cs,OriginalQuicTunnelPeer.cs}` 新增 `originalTunnelQuic` / `gateway.ready.quicTunnel` 协商与 `--quic` / `--turn-tcp` 工作模式，自动兼容旧客户端 `SIPSorcery` 路径。
+  - 反向端口转发：`tools/BrowserMedia/ForwardTunnelHost.cs` 切换为 `ITunnelChannel`，新增 `ForwardTcp` 操作码 `10–19` 与 `ForwardUdp` 操作码 `10–12`，支持宿主端监听 `1024–65535`（默认 `127.0.0.1`，可选 `0.0.0.0`、单会话限 16 监听/64 TCP/128 UDP、60s 空闲回收、断线全量释放）。
+  - 验证与发布：新增 `tests/BrowserMediaSmoke/ReverseForwardChecks.cs`，`npm run test:browser-media` **64/64**（实机 IPv6 QUIC 正/反向 TCP & UDP 往返、端口冲突及释放）、`npm run test` **1256/1256** 全通过；Linux 宿主 `LinuxUnifiedHost` 编译完成并将新版 `BrowserMedia` + `OfficeTransport` 原子同步至 `/home/as/.local/share/aasc/linux-unified/browser/`；Windows 一体安装器 `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `4ccc08be2e80`，`134,275,584 B`，SHA-256 `91c8972601d6e38c71a795a61633c1e088d87bc2f78f7a1da6ab9429ab8eec9f`，61 项 `--verify-exe` 与 `test:protocol` 全通过）已发布并核验至局域网、备份目录（含快照 `setup-quic-20270102-4ccc08be2e80`）与外网 HTTP/HTTPS。[伪代码](spec/original-protocol-udp-bridge.md)
+
+### 2027-01-02 · Windows 一体安装器改回基于已禁自动更新的 8412fb16 宿主构建
+
+- ✅ [2027-01-02] 修复 Windows 一体安装器升级时因内置 `VirtualDesktop.Streamer.exe` 基于未改更新逻辑的原厂 `5add9376…` 触发 `Updater.exe` 自动更新自杀退出并报 `Streamer exited during binary verification` 的问题。
+  - 改动文件：`scripts/package-installer.cjs`、`scripts/installer-plan.ps1`、`scripts/install-binaries-windows.ps1`、`tests/installer/install-tests.ps1`、`docs/spec/windows-installer.md`：一体包生成补丁 EXE 的基础输入改回 `8412fb169f6fb273…`（保留原版 `VirtualDesktop.Streamer.Setup.exe` 负责全新安装驱动与服务，再覆盖为基于 `8412fb16…` 生成的插件+编码器补丁版 `095f989c253e3ff9…`）；同时将 `ec7b7283…` 与 `8412fb16…` 加入允许升级的旧版本名单。
+  - 验证与发布：Windows PowerShell 安装器自测 **140/140** 全通过；开发机 `npm run test:installer` 全通过；成品 `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `eb16d4072ab3`，639 文件，`--verify-exe` 61 项与 `test:protocol` 全通过，`134,345,728 B`，SHA-256 `b57969fc279ef8fc09b9e4a8a871c9c8fe30bf3bd49de9b3453dcc5d33f70c8f`）已同步至 `/mnt/AASC/build/virtual-desktop/`、`/mnt/VirtualDesktop_1.34.19.0_dwgx/withplugin/`（含快照 `setup-8412-20270102-eb16d4072ab3`）与公网 `http://120.79.245.103/mnt/virtual-desktop/` / `https://c.aasc.us/mnt/virtual-desktop/` 并核验通过。
+
+### 2027-01-01 · scrcpy 慢速 ADB 退出
+
+- `tools/BrowserMedia/ScrcpyDevice.cs` 在流建立后及时移除本轮转发监听，避免双屏同时退出时串行查询引起确认超时。保留归属检查、重试和最终释放。已验证两路慢响应、20 次切屏和打包版本，详见[自测](self-test.md)。
+
+### 2027-01-01 · 手机网关复用显示与输入逻辑
+
+- ✅ [2027-01-01] `tools/BrowserMedia/ScrcpySession.cs`、`ScrcpyInput.cs`、`ScrcpyKeyboard.cs`、`ScrcpyDisplays.cs` 通过受限接口分别连接独立网关的 `ScrcpyDevice` 或手机内的助手。共用选屏、预览与输入释放，Linux 侧仍按登记的目标检查 ADB 身份和文件。
+- ✅ [2027-01-01] [两种网关的验收](self-test.md#native-targets)覆盖隔离私网、取消授权、切屏，以及机主授权的 Note 8 和 DeX 专用测试页。
+
+### 2027-01-01 · 指定目标网关
+
+- BrowserMedia 新增 `--native` 机主管理和专用网关入口，给 VNC、RDP 及 Android 设备分别指定证书名单与可选能力。支持本地查看、停止、撤权及目录线路，原有原协议和办公入口保留。
+- scrcpy-server 4.1 支持主屏与只读预览、旋转、受控键鼠及三星 Android 9 DeX 键盘。新增 `npm run build:dex-keyboard`。媒体不在网关重新编码，旧会话退出释放租约和本轮映射。
+- 详见[使用说明](usage.md)、[协议](spec/native-targets.md)和[验收记录](self-test.md#native-targets)。
+
+### Wintab 远程数位板转发（选项 A：全链路纯 Wintab + Linux uinput）
+
+- ✅ [2027-01-01] 实现端到端远程数位板（Wintab）转发：插件高频二进制笔帧（`PenWire.Kind = 6`，24B 载荷）、`Plugin.Sdk` / `Plugin.Host` 笔租约与看门狗、Windows 宿主会话级共享内存桥接与原生虚拟 `wintab32.dll`（x64/x86）。
+  - 改动文件：
+    - `src/Plugin.Sdk/IHostPenSession.cs`（新增）：定义跨 AppDomain 可序列化 `HostPenFrame` 与可选会话接口 `IHostPenSession`；
+    - `src/Plugin.Host/{HostPen.cs,WindowsPenOutput.cs,HostMediaHub.cs,HostTablet.cs}`：新增 `IPenOutput` / `IHostPenBackend` 抽象、`HostMediaHub` 笔租约/与鼠标触控互斥/放行键盘快捷键/1500ms 无心跳自动 `CancelPen` 兜底，以及 Windows 会话级共享内存 `Local\AascWintabBridgeV1_Shm`（64B Header + 256×32B Slot 跨 32/64 位定长 ABI）；
+    - `plugins/RemoteGamepad/{RemoteGamepad.csproj,RemoteMessages.cs,RemoteAccessPolicy.cs,RemoteGamepadPlugin.cs,RemoteGamepadPlugin.Transport.cs}`：`session.ready` 新增 `pen` / `penBackend`、`input.pen` 复用 `input` 权限、`ReceiveAsync` 识别前缀 `6` 的 25B 二进制帧并零 JSON 分配投递；
+    - `native/wintab-bridge/{wintab_shm.h,wintab_pack.h,wintab32.c,wintab32.def,test_wintab_pack.c,build.sh}`（新增）：完整实现 Wintab 1.4 26 个导出函数、按 `lcPktData` 位序动态打包 `PACKET`、球坐标反算、多上下文与 `wintab32_real.dll` 代理透传；
+    - `tests/HostTests/{PenChecks.cs,MediaChecks.cs}`：新增 19 项权限、ABI、编解码、倾角精度、租约互斥、1500ms 看门狗、写入失败清理及真实 WebSocket 1000 帧二进制流端到端自测；同步更新 `docs/design/wintab-pen.md`、`docs/spec/wintab-pen.md` 与 `docs/task/2027-01-01_Wintab远程数位板转发.md`。
+  - 验证结果：
+    - 开发机 `192.168.1.39` `wintab_pack` C 单元测试通过；MinGW 静态交叉编译输出 `x64/wintab32.dll`（128 KB）与 `x86/wintab32.dll`（123 KB），`objdump -p` 核验 26 项标准导出无 `@N` 修饰且无 MinGW 运行时依赖；
+    - `Plugin.Sdk`、`Plugin.Host`、`RemoteGamepad`（`net471` + `net10.0`）0 Error 编译通过；`HostTests` **1,256/1,256** 全通过（含 1000 帧 WebSocket 端到端无损传输）；
+    - Windows `192.168.1.61`（`SteamDeck`，Console Session 3，1280×800）隔离真机 E2E 验证通过：本机（`192.168.1.33`）WebSocket 模拟发送 9 帧完整 Wintab 轨迹，远端同时运行的 **x64 与 x86 原生 Wintab 应用**经共享内存与虚拟 `wintab32.dll` 同步无损收到全部 `WT_PROXIMITY` 与 8 帧 `WT_PACKET`（压感 `0→512→2048→4096→6144→8191→0→3072`、侧键、倾角/旋转、橡皮擦 `cursor=2`/`TPS_INVERT`/`alt=-600`），并完成 `wintab32.c` 空闲零空转与首帧防丢优化；
+    - 正式打包产物已同步至 `build/virtual-desktop/` 并更新 `manifest.json`：`VirtualDesktop.Streamer.AASC.Setup.exe`（`134,087,168 B`，SHA-256 `42448459208079244ec20a9380106fe676b6bfb25a06f1f91c9f6cde0275ddad`，637 文件 + 安装器与原协议校验通过）、`virtual-desktop-remote-gamepad-windows.zip`（`607,251 B`，SHA-256 `d0b831334e52a70431f549b5bac283e3fa9fbcaa90f50340ba0fde272a5e843b`）、`virtual-desktop-wintab-bridge-windows.zip`（`88,146 B`，SHA-256 `fd30284c966862f690929391dcdca509749c3b44678ad860f8bf63fa2a319053`，含 `x64/wintab32.dll` 与 `x86/wintab32.dll`）。
+- ✅ [2027-01-01] Windows 一体安装器集成 `WintabBridge` 全局系统目录部署（方案 1：`System32` / `SysWOW64`）并完成全量 LAN/WAN 正式发布。
+  - 改动文件：
+    - `native/wintab-bridge/{wintab32.c,wintab32.def}`：新增 `AASC_VIRTUAL_WINTAB_V1` 标识与 `AascVirtualWintabMarker` 导出防递归自加载；完善真实厂商驱动（`wintab32_real.dll`）在 `WTInfoA/W`、`find_context_locked`、`WTPacket`/`WTPacketsGet`/`WTPacketsPeek` 中的透明透传；
+    - `scripts/package-installer.cjs`：将 `x64`/`x86` 虚拟 `wintab32.dll` 打包进 `AASC/Tools/WintabBridge/<version>/`；
+    - `scripts/installer-deploy.ps1`：新增 `Get-WintabSystemDirs`、`Test-AascWintabDll`、`Register-DeleteOnReboot`、`Replace-SystemWintabDll`、`Install-SetupWintabSystem`、`Undo-SetupWintabSystem`，安装时自动备份真厂商 `wintab32.dll` 为同目录 `wintab32_real.dll`、部署虚拟 `wintab32.dll`（遇占用支持改名 + 重启删除），失败时完整回滚；
+    - `tests/installer/{install-tests.ps1,package.test.cjs}`：补齐空环境部署、真厂商备份、重复安装保留原备份与失败回滚用例；同步更新 `docs/design/windows-installer.md` 与 `docs/spec/windows-installer.md`。
+  - 验证与发布：
+    - `wintab_pack` C 单测通过；本机 Windows PowerShell 安装器自测 **124/124** 全通过；开发机 `npm run test:installer` 全通过；
+    - 新版 `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `f5fb0a27bcc1`，639 文件，安装器 61 项与原协议校验全通过，`134,243,328 B`，SHA-256 `f3499fdc4026351ffccda290ee2cdc9b6160ad7726f94810875b26cb80390ba1`）、更新版 `virtual-desktop-wintab-bridge-windows.zip`（`87,946 B`，SHA-256 `0624d3662219eafe1de02dfba1f14ac9e00a66611f92eee831437918b5bfed46`，x64 `d896b400…` / x86 `f99a7234…`）、`virtual-desktop-linux-x64.tar.gz`（`12,885,467 B`，SHA-256 `06cd3306704ed2b8846dd5e8449e5340a8d93464f5a4ea1df09b3c4f9bf15aad`）、`remote-gamepad.dll`（`795,136 B`，SHA-256 `bfcc744f0c1b78088a2da63a92ec8292904089d4e3bfb5ae975fbacafc12f31e`）与 `manifest.json` 已同步至 `/mnt/AASC/build/virtual-desktop/` 及外网 `as@120.79.245.103:~/a/virtual-desktop/`，通过 `http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端校验。
+
+### Windows 宿主多显示器枚举、采集切换与副屏坐标映射
+
+- ✅ [2027-01-01] Windows 宿主办公/截图插件新增多显示器切换支持（`desktop.monitor`），并与 WPF / Android 客户端及原协议切屏全面对齐。
+  - 改动文件：
+    - `plugins/RemoteGamepad/RemoteMessages.cs`：新增 `RemoteScreenItem` 与 `RemoteReply.Monitor` / `Screens`；
+    - `plugins/RemoteGamepad/{DxgiCaptureSession.cs,DirectScreenCapture.cs}`：通过 Win32 `EnumDisplayMonitors` + `GetMonitorInfoW` + `EnumDisplaySettingsExW` 枚举全部活动显示器（主屏固定排在 `index=0`），按目标索引动态匹配 DXGI 输出与 GDI `BitBlt` 边界（拔屏或越界回退主屏），新增 `MapRectToVirtualDesktop` / `TryMapToVirtualDesktop`；
+    - `plugins/RemoteGamepad/RemoteGamepadPlugin.cs`：`session.ready` 下发 `monitor` 与 `screens`，`config.set (scope: "desktop.monitor")` 停流切换目标显示器并广播 `desktop.displays` / `config.current`；副屏办公绝对鼠标坐标自动换算为 Windows 虚拟桌面 `[0,1]` 坐标并置 `VirtualDesktop=true`（兼容负坐标与任意拼接布局，不改动 `Plugin.Sdk`）；
+    - `tests/HostTests/DesktopCaptureChecks.cs`：新增右侧副屏、负坐标左侧副屏与非法尺寸虚拟桌面映射单元测试；同步更新 `docs/spec/remote-gamepad-plugin.md`。
+  - 验证与发布：
+    - `RemoteGamepad`（`net471` + `net10.0` + `legacy-net10.0`）0 Error 编译通过，`HostTests` **1,237/1,237** 全通过；
+    - `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `e9e0af8fbaad`，`134,081,536 B`，SHA-256 `ad88a6e16d70d3a257c8bc6b59fc57066e16fc2f49d42ff3d4a1cbc36ade61bf`，637 文件 + 61 项与协议校验通过）、`virtual-desktop-remote-gamepad-windows.zip`、`virtual-desktop-office-windows.zip`、`virtual-desktop-streamer-win-x64.zip` 已同步至备份快照 `display-xvnc-20270101-690ea30d3921`、`/mnt/AASC/build/virtual-desktop/` 与外网（HTTP/HTTPS 双端核验通过）。
+
+### 办公模式空闲事件驱动、音频批发送与 ClearCodec/RemoteFX 编码提速
+
+- ✅ [2026-12-31] 优化办公模式 WebSocket 音频发送、事件驱动空闲等待及 ClearCodec/RemoteFX 热路径编码性能（跨 Windows / Linux 共享生效，线协议完全不变）。
+  - 改动文件：
+    - `plugins/RemoteGamepad/RemoteGamepadPlugin.Transport.cs`：`PumpAudioAsync` 复用带协议前缀的发送缓冲与单个可重置 `CancellationTokenSource`（消除每包分配与频繁 CTS 构造），并零等待合并已入队的连续 PCM 帧；
+    - `plugins/RemoteGamepad/OfficeCapture.cs`、`OfficeStream.cs`、`OfficeEncoder.cs`：新增 `IOfficeWaitable` 可选事件驱动等待接口及 `HasPendingRepair` 属性（空闲无待补清时替代 25ms 轮询）；`OfficeEncoder` 对整区变动优先零拷贝 `IsSolidArea` 与 `Copy` 滚动匹配再拷 `scratch`，并新增多核大面积纯 RemoteFX 预分流并行编码（复用 `changedCache` / `uiLikeCache` 避免二次采样，ClearCodec 与输出顺序保持严格确定性）；
+    - `plugins/RemoteGamepad/OfficeClearRfxEncoder.cs`：支持 `PreEncodeParallelRfx`（`Parallel.For` + `ThreadLocal<Workspace>`）与无除法 `LooksLikeTextOrUiArea`；
+    - `../virtual-desktop-client/src/Shared/OfficeClearCodec.cs`：`.NET 8+` 采用 8 字节展开本地查表哈希（全流程单次哈希传入，消除每新图元 4 次重复哈希）、SIMD `SequenceEqual` 查重/纯色检测、4 像素展开 `PackTile` 与单遍 `tileColorIndices` 避免二次字典查表；
+    - `../virtual-desktop-client/src/Shared/OfficeRemoteFx.cs`：`.NET 8+` 将 5/3 垂直 DWT 改为行优先 `Vector128<int>` SSE4.2、`Quantize` 改无分支 `Vector128<int>`、`RlgrEncode` 用 SIMD `IndexOfAnyExcept(0)` 快跳零游程 + `BitOperations.LeadingZeroCount` + 64 位批量 `BitWriter`；
+    - 同步更新 `docs/spec/remote-gamepad-plugin.md`。
+  - 验证结果：`HostTests` **1,234/1,234** 全通过；本机 2 核 Celeron 3865U（1920×1080 `balanced` 稳态中位数）实测对比：整屏 UI ClearCodec **`64.08 ms → 15.73 ms`（4.07×）**、滚屏 60px **`42.10 ms → 29.45 ms`（1.43×）**、全屏照片 RemoteFX **`414.17 ms → 211.50 ms`（1.96×）**、局部打字 200×40 **`0.060 ms → 0.026 ms`（2.31×）**。
+
+### 共享办公/单窗口/分辨率模块跨平台复用
+
+- ✅ [2026-12-31] 为共享办公流新增可选平台脏区提示接口 `IOfficeDirtyHint`，供 Linux `XDamage` 在局部刷新时跳过明确未变化区域的像素比对（不改协议、不影响 Windows 采集器与单窗口裁剪基线一致性）。
+  - 改动文件：`plugins/RemoteGamepad/OfficeCapture.cs`、`OfficeStream.cs`、`OfficeEncoder.cs`（裁剪区变化时自动忽略脏区提示确保新露出区域立即补齐）。
+  - 验证结果：`HostTests` 1,234/1,234 全通过。
+- ✅ [2026-12-31] 扩展 `RemoteGamepadPlugin` 与共享协议模块支持 Linux 统一宿主（`LinuxUnifiedHost`）复用，支持注入平台 `IDisplayResolutionBackend`（Linux X11 策略 A 动态分辨率）、`X11Display` 列表与客户端动态切换 `config.set (scope: "desktop.x11Display")`。
+  - 改动文件：`plugins/RemoteGamepad/RemoteMessages.cs`、`RemoteAccessPolicy.cs`、`RemoteGamepadPlugin.cs`、`OfficeEncoder.cs`、`OfficeCapture.cs`、`WindowsTaskbar.cs`、`DisplayResolutionControl.cs`（新增 `ICustomDisplayResolutionBackend` 可选接口）、`tools/BrowserMedia/OfficeMessages.cs`（`config.set` 白名单放行 `desktop.x11Display` 与 `desktop.monitor`）。
+  - 验证结果：`HostTests` 1,234/1,234 通过，`BrowserMediaSmoke` 49/49 通过，对既有 Windows Streamer 插件行为零影响。
+
+### 办公模式提帧与远端任务栏顺序/计算机名增强
+
+- ✅ [2026-12-31] 提高办公模式三档帧率上限并降低空闲延迟，同时为 `session.ready` 新增 `hostName` 并按远端任务栏默认创建顺序稳定排序 `window.list`（附带 `active` 前台标记）。
+  - 改动文件：`plugins/RemoteGamepad/OfficeEncoder.cs`（三档最短间隔 / 参考带宽 / 最长间隔提升为 `economy: 50ms / 120 KB/s / 280ms (20 FPS)`、`balanced: 33ms / 320 KB/s / 160ms (30 FPS)`、`lossless: 16ms / 1500 KB/s / 90ms (60 FPS)`）、`OfficeStream.cs`（静止 0 字节帧空转轮询收紧至 `≤ 25ms`）、`RemoteMessages.cs`、`RemoteGamepadPlugin.cs`（`session.ready` 附带 `hostName`）、`WindowsAppWindows.cs` 与 `WindowCatalog.cs`（通过 `GetProcessTimes` 按进程启动先后升序稳定排列且同进程相邻，通过 `GetForegroundWindow` 输出 `active: true` 标识当前前台窗口）、`tests/HostTests/OfficeCompressionChecks.cs`、`WindowCatalogChecks.cs`；同步更新 `docs/spec/window-single.md`、`docs/spec/office-compression.md`。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK `net471`/`net10.0`）0 错误编译通过，`HostTests` 1,233 项全通过；新版 `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `1a9e8916d06d`，`134,074,880 B`，SHA-256 `ea2f261dfb410f931255c80587cbceaa562994f8b8339bc6f8dae800e38ee718`，637 文件 + 61 项与协议校验通过）、兼容 `net471` `remote-gamepad.dll`（`772,096 B`，SHA-256 `0edfc5c67e6d8bdfe5235463d64ac7980996c50a09025d8f3fbd99367b27e51a`）及各压缩包已同步至备份快照 `clear-rfx-single-20261230-6b4bd95274ea`、`/mnt/AASC/build/virtual-desktop/` 与外网（29/29 LAN/WAN 核验通过并清理旧包）。
+  - 61 实机热更新：保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，热更 `0edfc5c6...` 后三插件全部 `running=True`；实机回环验证 `session.ready` 返回 `hostName=STEAMDECK`、`window.list` 按远端启动顺序输出 4 窗口且准确标记 `Vivaldi (active=True)`、`office.start (vdf1.clear-rfx.4)` 正常输出 `VDF1` 关键帧。
+
+### 公网办公网关白名单扩展与清理
+
+- ✅ [2026-12-31] 修复公网办公连接因 `BrowserMedia` 白名单未放行新命令导致立即掉线并报 `Unable to read beyond the end of the stream` 的问题。
+  - 改动文件：`tools/BrowserMedia/OfficeMessages.cs`（白名单新增 `window.resize`、`window.crop`、`display.resolution.status`、`display.resolution.match`、`display.resolution.restore`）、`tools/BrowserMedia/OriginalTlsGateway.cs`（`gateway.challenge` 新增向后兼容标记 `officeExtended: true`）、`tests/BrowserMediaSmoke/OfficeLab.cs` 与 `OfficeExercise.cs`；同步更新 `docs/design/public-office.md`、`docs/spec/public-office.md`。
+  - 验证结果：`BrowserMediaSmoke` 49/49 通过（新增 5 条命令白名单放行与非法命令拒绝断言）；`VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `16bd99c2b505`，`134,074,368 B`，SHA-256 `50495c66e9421f1351b37f065f6168b8204665895e430397f5d23f3784756237`，637 文件 + 61 项与协议校验通过）与打包 `BrowserMedia`（版本 `272d0c20d967`，`BrowserMedia.dll` SHA-256 `349cd7d43b25786e86e4216010213dc2946317d5a99a29ff0a453cab517930d5`）构建通过。
+  - 61 实机热更新：在 `192.168.1.61` 保留原厂宿主 `PID 6792` 与旧版 `59c41d33132c-1e652b1c` 备份目录，将 `272d0c20d967` 部署至 `D:\AASC\Tools\BrowserMedia\20261231-office-ext\` 并经管理接口重载 `remote-gamepad`，实机 mTLS 探测 `wss://127.0.0.1:38961/original` 确认返回 `"officeVersion":1,"officeExtended":true`。
+  - 同步与清理：已同步至备份快照 `clear-rfx-single-20261230-ad0378983235`、`/mnt/AASC/build/virtual-desktop/` 与外网（29/29 LAN/WAN 核验通过），并精确清理外网与本地备份目录中未被引用的旧版整包、孤立增量对象及过时快照，外网降至 ~830 MB、本机 `/dev/sdb1` 释放约 16 GB 空间。
+
+### 远程虚拟分辨率匹配本机当前屏幕（策略 A）
+
+- ✅ [2026-12-31] 新增协议 2 远程分辨率动态匹配能力（`session.ready.displayResolution` 与 `display.resolution.status / match / restore`），按策略 A（主屏精确切换优先 → 原厂虚拟屏 `Root\vdvmd` 兜底并临时设为主屏 → 主屏更优近邻安全回退，绝不反向降级，断开自动还原）全自动匹配客户端当前屏幕真实物理分辨率，统一支持办公新协议、插件视频与原协议辅助插件。
+  - 改动文件：新增 `plugins/RemoteGamepad/DisplayResolutionControl.cs`；修改 `plugins/RemoteGamepad/RemoteMessages.cs`、`RemoteAccessPolicy.cs`、`RemoteGamepadPlugin.cs`、`tests/HostTests/VirtualMonitorChecks.cs`；新增并同步 `docs/design/display-resolution-match.md`、`docs/spec/display-resolution-match.md`、`docs/task/20261231_0940_远程虚拟分辨率匹配本机屏幕.md`。
+  - 实机发现并同步修复 4 项真机问题：① 旋转屏（Steam Deck `ANX7530 U` 等）使用 `EDS_ROTATEDMODE (0x4)` 按当前 `dmDisplayOrientation` 枚举与切换模式，不漏横屏模式且不误旋转；② 兼容旧版宿主机 SDK（无 `IHostSessionDisplayServices` 时自动回退 `monitor.add / monitor.remove`）；③ 首次冷启动 `VirtualDesktop.Server` 管道超时自动延迟 800 ms 重试一次；④ 虚拟屏建出后经纯内存 `SetDisplayConfig`（不含 `SDC_SAVE_TO_DATABASE`，绝不写注册表）临时设为主屏，使办公/视频/原协议采集按目标虚拟分辨率推流，恢复或断线时严格按「先切回原物理主屏 → 再卸载临时虚拟屏 → 校正原分辨率」还原。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK 的 `net471`/`net10.0`）0 错误编译通过，`HostTests` 1,232 项全通过；新版一体安装器 `VirtualDesktop.Streamer.AASC.Setup.exe`（`134,073,856 B`，SHA-256 `5c84b4441cd752f2f649c0c3eb736994fd7e87c0566865c25446176332b84f2f`，637 文件 + 61 项校验通过）、兼容 `net471` `remote-gamepad.dll`（`770,048 B`，SHA-256 `099135fc7f5ef5d4570b490ffb25285ff864dc4ca6dcb6d0a529046e56a2c1f4`）、单插件包（`9cdafcd6...`）、办公包（`386e1ac2...`）与宿主包（`6f6281ac...`）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-acf8e884834a`、局域网与外网并通过 29 项 LAN/WAN 核验。
+  - 61 实机 5 阶段端到端验收（Steam Deck `AMD Custom GPU 0405` / `ANX7530 U` `1280×800@60Hz`，保留原厂进程 `PID 6792`、EXE、SDK 与配置不变）：热替换 `099135fc...` 后三插件均 `running=True`；依次验证 `1280×800` 基线 → `1280×720` 匹配与恢复 → `1920×1080` 虚拟屏自动创建并动态升为主屏（回读主屏 `1920×1080`，`max=3840×2160`）且实时输出 `ClearCodec+RemoteFX (VDF1)` 关键帧 → 同会话连续切换 `2560×1440` → `3840×2160 (4K)`（始终保留原基线 `1280×800`）→ 强断 WebSocket 不发 `restore` 后自动切回 `1280×800` 单物理屏并清空虚拟屏，全程 `PID 6792` 零中断。
+
+### 单窗口独立显示（RemoteApp 模式）宿主能力与裁剪编码
+
+- ✅ [2026-12-31] `window.list` 新增会话级 16 位匿名进程分组标识 `group`（同进程共享同 `group`、新进程分新 `group`，绝不暴露真实 PID 或路径），支撑客户端任务栏按进程分组（同进程合并、新进程分离）。
+  - 改动文件：`plugins/RemoteGamepad/WindowCatalog.cs`、`tests/HostTests/WindowCatalogChecks.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK 的 `net471`/`net10.0`）0 错误编译通过，`HostTests` 1,220 项全通过；新版 `VirtualDesktop.Streamer.AASC.Setup.exe`（`134,063,616 B`，SHA-256 `826803f5633322bd67977ad1c4c2873422b51793fdad316b8c4e791f6ad44da2`，637 文件 + 61 项校验通过）、兼容 `net471` `remote-gamepad.dll`（`746,496 B`，SHA-256 `00d5132036f690c0c369c6362ad01926e3cf0a334bd1b7eefe3b38a5e77eeb84`）及各压缩包已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-8f050119d748`、局域网与外网并通过 29 项 LAN/WAN 核验。
+  - 61 实机热更新：保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，已热替换为 `00d51320...`，三插件全部 `running: True, error: null`，协议 2 握手实测通过。
+- ✅ [2026-12-30] 原协议辅助插件全面放开 `windowSingle` / `windowMove` 能力，并新增宿主侧实时事件推送（`window.updated`）、标准系统光标同步（`window.cursor`）、主窗口锚点矩形（`mainX/Y/W/H`）与虚拟桌面尺寸（`desktopWidth/Height`）：
+  - 改动文件：`plugins/RemoteGamepad/RemoteMessages.cs`、`WindowCatalog.cs`、`WindowsAppWindows.cs`、`RemoteGamepadPlugin.cs`、`tests/HostTests/WindowCatalogChecks.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 核心行为：复用聚焦窗口 `WinEventHook` 监听最小化/还原、位置尺寸、弹窗菜单与标题变化（35 ms 合并节流推送 `window.updated`，消除 1.5 s 轮询延迟）；50 ms 轻量 `GetCursorInfo` 匹配 14 种系统标准 `IDC_*` 光标变化推送 `window.cursor`（零图片流量）；`Bounds()` 区分主窗口与弹窗联合边界并携带 `desktopWidth/Height` 支撑原协议缩放编码精确裁切。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK 的 `net471`/`net10.0`）0 错误构建通过，`HostTests` 1,218 项全通过；新版 `VirtualDesktop.Streamer.AASC.Setup.exe`（`134,063,616 B`，SHA-256 `17c8ede83af38ea858dc4c7fea8ae9b34693e38786ee96bbfdd1c9c3b0e6e026`，637 文件 + 61 项校验通过）、兼容 `net471` `remote-gamepad.dll`（`745,984 B`，SHA-256 `627e9273f26587d5ac114ea8cdb0c52caaaf58b25801f8f0337e06ba3c4b3653`）及各压缩包已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-889b7541596b`、局域网与外网并通过 29 项 LAN/WAN 核验。
+  - 61 实机热更新：保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，已热替换为 `627e9273...`，三插件全部 `running: True, error: null`；回环协议 2 握手实测返回 `office=True, officeYuv=True, officeRfx=True, windowSwitch=True, windowSingle=True, windowMove=True`。
+- ✅ [2026-12-30] 新增宿主侧远端标题栏拖动监听（`IMoveAwareAppWindows` 与 `session.ready.windowMove` 能力）：在单窗口聚焦期间通过 `SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, WINEVENT_OUTOFCONTEXT)` 仅监听目标窗口所在 `(process, thread)` 的系统拖动开始事件，排除拖边缩放（`WM_NCHITTEST` `10..17`）并加 250 ms 防抖后，立即发 `WM_CANCELMODE`、注入左键抬起并必要时恢复原位，同时推送 `{ type: "window.moveStart", target }` 通知客户端无缝接管本机窗口拖动，彻底避免拦截远程标题栏上的自定义按钮与标签页。
+  - 改动文件：`plugins/RemoteGamepad/WindowCatalog.cs`、`WindowsAppWindows.cs`、`RemoteMessages.cs`、`RemoteGamepadPlugin.cs`、`tests/HostTests/WindowCatalogChecks.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK 的 `net471`/`net10.0`）0 错误编译通过，`HostTests` 1,214 项全通过；新版 `VirtualDesktop.Streamer.AASC.Setup.exe`（`134,059,520 B`，SHA-256 `0640f0b94bbc903e14a323a83018597c2dc457512dbe37b6547ffd6e72ee7c69`，637 文件 + 61 项校验通过）、兼容 `net471` `remote-gamepad.dll`（`736,256 B`，SHA-256 `113aa15372b268f820a10e8fe0300bd58dca0f1e6c4b47bc1cc8a692cd80de6a`）及单插件/办公/宿主 ZIP 已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-7271e6926d6d`、局域网与外网并通过 29 项 LAN/WAN 核验。
+  - 61 实机热更新：保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，已热替换为 `113aa153...`，三插件全部 `running: True, error: null`；回环协议 2 握手实测返回 `office=True, officeYuv=True, officeRfx=True, windowSwitch=True, windowSingle=True, windowMove=True`。
+- ✅ [2026-12-30] 修复单窗口模式下远程任务栏仍可能露入窗口裁剪区域的问题：`WindowsAppWindows.Bounds()` 改为先查询目标窗口所在显示器的工作区（`MonitorFromWindow` + `GetMonitorInfoW` 的 `rcWork`），将窗口及所属弹窗联合矩形与 `rcWork` 求交，排除未自动隐藏的远程任务栏像素。
+  - 改动文件：`plugins/RemoteGamepad/WindowsAppWindows.cs`、`docs/spec/window-single.md`。
+  - 验证结果：`RemoteGamepad`（标准 + 兼容随包 SDK 的 `net471`/`net10.0`）0 错误构建，`HostTests` 1,205 项通过；新版一体安装器 `VirtualDesktop.Streamer.AASC.Setup.exe`（组件版本 `5750949a57c2`，637 文件 + 61 项安装与协议检查通过，`134,056,448 B`，SHA-256 `9a0ec6c5c3d352adcaea79c0ce42a49728d4d3734204229c9ed4207c0b0263d1`）及兼容 `net471` `remote-gamepad.dll`（`729,600 B`，SHA-256 `0c6585858243a7df6a32baa91447b22f9d2e1177b6fc0b11b1f5187fbe986705`）、单插件包（`d6d24562...`）、办公包（`93a9b0fc...`）、宿主包（`7a340497...`）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-af66f1032069`、局域网与外网并通过 29 项 LAN/WAN 核验。
+  - 61 实机热更新：保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，经管理接口热替换为 `0c658585...`，三插件全部 `running: True, error: null`；回环协议 2 握手实测 `officeRfx=True, windowSingle=True`，`window.list` 返回实机 1280×800 屏幕下工作区裁切后的窗口高度（`721` / `752`），不再包含底部任务栏。
+- ✅ [2026-12-30] 新增可选平台扩展 `ISingleAppWindows` 与 `session.ready.windowSingle` 能力声明，在既有 `apps` 权限与办公流基础上支持类 RemoteApp 单窗口独立显示：
+  - `WindowCatalog.cs`、`WindowsAppWindows.cs`、`RemoteMessages.cs`、`RemoteAccessPolicy.cs`、`RemoteGamepadPlugin.cs`：在 `window.list` 附带窗口及所属可见弹窗/活动菜单的联合桌面矩形；`window.activate` 支持 `noMaximize: true` 置顶不最大化；新增 `window.resize` 调整远端窗口尺寸并安全限幅；新增 `window.crop` 绑定或清除当前聚焦裁剪目标。
+  - `OfficeStream.cs`、`OfficeEncoder.cs` 与共享 `SingleWindowGeometry.cs`：单窗口聚焦期间自动跳过背景桌面无关区域的编码，保留未发送区域的同步基线，窗口移动、弹出菜单或退出单窗口时自动补齐差异且零残影。
+  - 验证结果：`RemoteGamepad`（`net471` + `net10.0`）0 错误编译通过；`HostTests`（含 `WindowCatalogChecks.cs` 与 `OfficeClearRfxChecks.cs` 新增 21 项检查）共 1,205 项全部通过。
+  - 发布同步：已打包并同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-e2ebf9b17ede`（7 文件及 `SHA256SUMS.txt`）、局域网 `/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`。`VirtualDesktop.Streamer.AASC.Setup.exe`（134,055,936 B，SHA-256 `ab2e46bef5309097b062220fcb8d9299e03eac2d6feb729b78c689da69e267bd`，637 文件 + 61 项资源/协议检验通过）、兼容随包 SDK（`076e517b...`）的 `net471` `remote-gamepad.dll`（729,088 B，SHA-256 `6cd333b5098fcf4183cde7101628b4b1e9aa5333e5219ba496b8380ffeb6e2d3`）、单插件包（`ed03b39b...`）、办公包（`c09fa45c...`）与宿主包（`94103afe...`）均通过远端全量 SHA-256 与 LAN/WAN 双入口 HTTP 200 校验。
+  - 61 实机热更新：在 `192.168.1.61` 保留原厂宿主进程 `PID 6792`、EXE、SDK 与配置不变，原插件（`8a093550...`）与配置已备份至 `D:\AASC\Tools\StreamerBackups\clear-rfx-single-20261230-2201\`；经本机管理接口完成 `remote-gamepad` 热替换（`6cd333b5...`）并启用，三插件全部 `running: True, error: null`，本机回环协议 2 握手实测返回 `office=True, officeYuv=True, officeRfx=True, windowSwitch=True, windowSingle=True, gateway=True, relay=True`。
+
 ### Windows 插件的任务栏自动隐藏与恢复
 
 - ✅ [2026-12-30] 在融合模式下按连接申请 Windows 自动隐藏。复用协议 2 窗口权限并要求设置授权，最后一个使用者退出后按原值恢复，检测到手动更改后不重复写入。
   - 新增 `WindowsTaskbar.cs`、`TaskbarAutoHide.cs` 和 `TaskbarChecks.cs`。更新 `RemoteGamepadPlugin.cs`、`RemoteAccessPolicy.cs`、`RemoteMessages.cs`、`WindowCatalog.cs`、`WindowsAppWindows.cs` 与 `WindowCatalogChecks.cs`。
   - HostTests 1,116 项通过。61 的隔离宿主与生产宿主均验证了任务栏可见性、双连接、意外断开、恢复与超时。生产插件热更新后保留原进程，三插件运行，音视频、输入、网关和中继通过复核。[自测记录](self-test.md#remote-taskbar)
   - 发布 `remote-gamepad.dll`、插件包、办公包、Windows 宿主包与 `VirtualDesktop.Streamer.AASC.Setup.exe`。安装器版本 `f5f23400700f`，SHA-256 为 `80b29671183a75c952340425a02612269dc277a82d2ab5452c38b5f77a843b0e`。备份目录 `AASC/Tools/StreamerBackups/taskbar-20261230-a55a6275e7a2` 的 7 个文件校验通过。
+
+### 办公传输 ClearCodec + RemoteFX 纯 C# 混合编码
+
+- ✅ [2026-12-30] 参考 FreeRDP（MS-RDPEGFX ClearCodec + MS-RDPRFX RemoteFX）为办公 `VDF1` 新增按流协商扩展 `vdf1.clear-rfx.4`（能力 `officeRfx`），带宽、节流与补清预算完全沿用既有 `OfficeProfile` 与 `OfficePacing`。文字/表格/UI 走无损 ClearCodec（1024 槽确定性环形图元缓存 + 两阶段提交 + 主导色带 + RLEX/位打包 + 可选区级 Deflate），照片/渐变/高熵区走 64×64 瓦片 RemoteFX（定点 YCbCr/可逆 RCT + 3 级 5/3 整数提升小波 + 10 子带移位量化 + RLGR1/RLGR3），无损档严禁有损块并在 ClearCodec、无损 5/3 RCT 与可逆 `Yuv444` 间择优。旧客户端自动回退 `vdf1.copy-yuv.3` 或基础 `VDF1`。
+  - 改动文件：`virtual-desktop-client/src/Shared/OfficeWire.cs`、新增 `OfficeClearCodec.cs` / `OfficeRemoteFx.cs`；`plugins/RemoteGamepad/RemoteGamepad.csproj`、`RemoteMessages.cs`、`RemoteGamepadPlugin.cs`、`OfficeStream.cs`、`OfficeEncoder.cs`、新增 `OfficeClearRfxEncoder.cs`；`tests/HostTests/OfficeClearRfxChecks.cs`、`Program.cs`、`tests/BrowserMediaSmoke/BrowserMediaSmoke.csproj`。
+  - 验证结果：`RemoteGamepad`（`net471` + `net10.0`）与 `BrowserMediaSmoke` 0 错误编译通过，`HostTests` 1,184 项检查全部通过。1280×720 对照 `vdf1.copy-yuv.3`：文档首屏 54.9~73.1 KB → 9.3 KB（降幅 83.1%~87.2%），图文混合首屏降幅 31.8%~46.9%，局部编辑降幅 51.9%~63.0%，且全档文字区逐像素无损并支持奇数偏移滚动复制。
 
 ### Windows 后台宿主切换普通窗口
 
@@ -78,6 +219,11 @@
   - PluginRuntime.Net10.cs 复用 SDK 类型并隔离加载插件。HostMediaHub、DirectVideoBridge 接入平台 H.264 与 PCM，保留 DXGI、计算编码和原 net471 运行时。
   - ManagementServer 校验 HTTP 注册，OriginalTlsGateway 支持就绪检查和取消。新增 Net10RuntimeChecks。HostTests 在当前工作区通过 885 项，单独按本次提交的输入通过 880 项。
   - Windows 隔离目录实测同一进程运行三插件。直接和插件路径分别显示 749、759 帧，均无丢帧。已正常恢复生产宿主。详见[实机记录](self-test.md#net10-20261228)。
+
+### 插件宿主重编译兼容
+
+- ✅ [2026-12-28] 新增 `src/Plugin.Host/VendorMetadataResolver.cs`，更新 `NativeMediaBackend.cs`、`NativeEncoderBridge.cs`、`NativeEncoderConfiguration.cs` 与 `tests/HostTests/EncoderConfigurationChecks.cs`，使 `Plugin.Host` 在保留原版 MVID 零回归直通的同时，通过 `Aasc.Streamer.RebuildMetadataV1` 完整兼容重编译 C# 宿主。
+  - `HostTests` 通过 858 项检查（含 5 项新增桥接单测）；在 Windows `192.168.1.61` 隔离目录实测重编译宿主加载 `gpu-encoder`、`plugin-dashboard`、`remote-gamepad` 三插件全部 `running: true, error: null`，`Client.Wpf.exe --native-test`（fMP4 867 KB + 音频 495 KB）与 `--direct-test`（原协议四通道 603 KB + 音频 270 KB）双路径全部通过，生产目录保持未改动。
 
 ### 远程唤醒
 

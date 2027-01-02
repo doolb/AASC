@@ -187,8 +187,13 @@ public sealed partial class UnifiedActivity
             }));
         officePlayback = player;
         handle?.SetActive(true);
+        string extension = player.Mode switch {
+            OfficeWire.OfficeMode.ClearRfx => OfficeWire.ClearRfxExtensions,
+            OfficeWire.OfficeMode.Yuv => OfficeWire.YuvExtensions,
+            _ => OfficeWire.Extensions
+        };
         await current.SendAsync(new { type = "office.start", id = pluginVideoId,
-            kind = player.Tier, data = player.UsesYuv ? OfficeWire.YuvExtensions : OfficeWire.Extensions });
+            kind = player.Tier, data = extension });
         if (session != current || officePlayback != player || IsDestroyed) return;
         pluginStop.Enabled = true;
         pluginStart.Visibility = ViewStates.Gone;
@@ -219,7 +224,7 @@ public sealed partial class UnifiedActivity
             double seconds = Math.Max(0.001, (now - last) / 1000.0);
             pluginVideoStatus.Text = $"{player.Dimensions}{(player.Sampling is string sampling ? " · " + sampling : "")} · {(frames-updates)/seconds:F1} 次更新/秒 · 画面 {(total-bytes)*0.008/seconds:F1} kbps";
 #if VD_TEST_PROFILE
-            global::Android.Util.Log.Info("VDValidation", $"office tier={player.Tier} route={route} ms={now-start} size={player.Dimensions} frames={frames} bytes={total} copies={player.Copies} palettes={player.Palettes} filters={player.Filters} previews={player.Previews} sampling={player.Sampling ?? "legacy"} yuv={player.YuvBlocks}");
+            global::Android.Util.Log.Info("VDValidation", $"office tier={player.Tier} route={route} ms={now-start} size={player.Dimensions} frames={frames} bytes={total} copies={player.Copies} palettes={player.Palettes} filters={player.Filters} previews={player.Previews} sampling={player.Sampling ?? "legacy"} yuv={player.YuvBlocks} clear={player.ClearBlocks} rfx={player.RfxBlocks}");
 #endif
             (last, bytes, updates) = (now, total, frames);
         }

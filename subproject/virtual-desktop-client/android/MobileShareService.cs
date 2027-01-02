@@ -30,6 +30,7 @@ public sealed class MobileShareService : Service
         internal MobileShareService? Owner;
     }
     private static Request? pending;
+    internal static bool Active=>pending!=null;
     private Request? current;
     private MediaProjection? projection;
     private ProjectionCallback? callback;
@@ -43,7 +44,7 @@ public sealed class MobileShareService : Service
     // 所有权保存在同一进程主线程。旧通知只能终止自己那次共享。
     internal static bool Start(Activity activity,MobileShareLink link,Intent consent,string target,bool mic,bool overlay,Action<string> stopped)
     {
-        if(pending!=null||!link.Active)return false;
+        if(pending!=null||!link.Active||MobileLanService.Current!=null)return false;
         var next=pending=new Request(link,consent,target,mic,overlay,stopped);
         try{
             activity.StartForegroundService(new Intent(activity,typeof(MobileShareService)).SetAction("begin-"+next.Id));

@@ -11,6 +11,10 @@
     <Compile Include="../../../virtual-desktop-client/src/Shared/InputTiming.cs" Link="InputTiming.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeWire.cs" Link="OfficeWire.cs" />
     <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeYuv.cs" Link="OfficeYuv.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeClearCodec.cs" Link="OfficeClearCodec.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/OfficeRemoteFx.cs" Link="OfficeRemoteFx.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/PenWire.cs" Link="PenWire.cs" />
+    <Compile Include="../../../virtual-desktop-client/src/Shared/SingleWindowGeometry.cs" Link="SingleWindowGeometry.cs" />
     <ProjectReference Include="../../src/Plugin.Sdk/Plugin.Sdk.csproj" Condition="'$(LegacyPluginSdk)' == ''" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/index.html" Link="remote-gamepad.html" LogicalName="remote-gamepad.html" />
     <EmbeddedResource Include="../../../virtual-desktop-client/web/modules/*.*" Link="web/%(Filename)%(Extension)" LogicalName="remote-gamepad.%(Filename)%(Extension)" />

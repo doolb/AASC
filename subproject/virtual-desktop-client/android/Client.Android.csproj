@@ -5,8 +5,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>com.aasc.virtualdesktopclient</ApplicationId>
     <ApplicationTitle>Virtual Desktop 统一客户端</ApplicationTitle>
-    <ApplicationVersion>9</ApplicationVersion>
-    <ApplicationDisplayVersion>0.9</ApplicationDisplayVersion>
+    <ApplicationVersion>21</ApplicationVersion>
+    <ApplicationDisplayVersion>0.13.7</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidLinkMode>None</AndroidLinkMode>
     <!-- AndroidLinkMode=None 与 .NET 10 Release 默认开启的 MarshalMethods 组合会移除 JCW 的 Runtime.register 导致启动 UnsatisfiedLinkError，必须显式关闭。 -->
@@ -18,6 +18,7 @@
     <AndroidUseSharedRuntime>false</AndroidUseSharedRuntime>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!-- 单独的验收包与正式应用共存。应用及剪贴板内容提供器同步选择独立标识。 -->
   <PropertyGroup Condition="'$(VdTestProfile)' == 'true'">
@@ -26,7 +27,7 @@
     <DefineConstants>$(DefineConstants);VD_TEST_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/Shared/OfficePeer.cs;../src/Shared/OfficeClientSocket.cs;../src/Shared/PublicOfficeConnection.cs;../src/Shared/OfficeWire.cs;../src/Shared/OfficeYuv.cs;../src/Shared/VideoTransport.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../src/Shared/OfficePeer.cs;../src/Shared/ITunnelChannel.cs;../src/Shared/OfficeClientSocket.cs;../src/Shared/PublicOfficeConnection.cs;../src/Shared/OfficeWire.cs;../src/Shared/OfficeYuv.cs;../src/Shared/OfficeClearCodec.cs;../src/Shared/OfficeRemoteFx.cs;../src/Shared/VideoTransport.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Client.Wpf/Media/OfficeCanvas.cs" Link="OfficeCanvas.cs" />
     <Compile Include="../src/Shared/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../src/Shared/UpdateKey.cs" Link="UpdateKey.cs" />
@@ -47,12 +48,23 @@
     <Compile Include="../src/Shared/MobileShareLink.cs" Link="MobileShareLink.cs"/>
     <Compile Include="../src/Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs" />
     <Compile Include="../src/Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../src/Shared/AndroidHostProtocol.cs" Link="AndroidHostProtocol.cs" />
     <Compile Include="../src/Shared/ClientNavigation.cs" Link="ClientNavigation.cs" />
     <Compile Include="../src/Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../src/Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
     <Compile Include="../src/Shared/TotpUtility.cs" Link="TotpUtility.cs" />
     <Compile Include="../src/Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../src/Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
+    <Compile Include="../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpySession.cs;../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyInput.cs;../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyKeyboard.cs;../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyDisplays.cs" Link="PhoneGateway/%(Filename)%(Extension)" />
+    <!-- Java 依赖由 build:phone-gateway 固定版本和摘要，本机入口不生成公开 .NET 绑定。 -->
+    <AndroidLibrary Include="../artifacts/phone-gateway/vd-phone-gateway.jar;../artifacts/phone-gateway/adblib.jar" Bind="false" />
+    <AndroidAsset Include="../artifacts/phone-gateway/scrcpy-server" Link="gateway/scrcpy-server" />
+    <AndroidAsset Include="../artifacts/phone-gateway/VD.DexKeyboard.dex" Link="gateway/VD.DexKeyboard.dex" />
+    <AndroidAsset Include="../artifacts/phone-gateway/licenses/adblib-LICENSE.txt;../artifacts/phone-gateway/licenses/scrcpy-LICENSE.txt" Link="licenses/%(Filename)%(Extension)" />
+    <Compile Include="../src/Shared/Native/*.cs" Link="Native/%(Filename)%(Extension)" />
+    <Compile Condition="'$(VdTestProfile)' == 'true'" Include="../tests/NativeDesktopSmoke/MobileChecks.cs" Link="MobileChecks.cs" />
+    <AndroidNativeLibrary Include="../artifacts/native-rdp/libvd_rdp.so" Condition="Exists('../artifacts/native-rdp/libvd_rdp.so')" Abi="arm64-v8a" Link="lib/arm64-v8a/libvd_rdp.so" />
+    <AndroidAsset Include="../artifacts/native-rdp/NativeRdp-LICENSES.txt" Condition="Exists('../artifacts/native-rdp/libvd_rdp.so')" Link="licenses/NativeRdp-LICENSES.txt" />
     <Compile Include="../src/Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
     <Compile Include="../src/Client.Wpf/Media/H264Dimensions.cs;../src/Client.Wpf/Media/AnnexB.cs;../src/Client.Wpf/Media/RtcVideoHealth.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../src/Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
@@ -77,6 +89,8 @@
     <Compile Include="../src/Shared/InputBridge.cs" Link="InputBridge.cs" /><Compile Include="../src/Shared/FrameFeedback.cs" Link="FrameFeedback.cs" />
     <Compile Include="../src/Shared/DirectPlaybackPolicy.cs" Link="DirectPlaybackPolicy.cs" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <AndroidAsset Include="$(NuGetPackageRoot)bouncycastle.cryptography/2.7.0/LICENSE.md" Link="licenses/BouncyCastle-LICENSE.md" />
     <PackageReference Include="Concentus" Version="2.2.3" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
     <None Include="$(NuGetPackageRoot)sipsorcery/10.0.17/LICENSE.md" Link="licenses/SIPSorcery-LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
@@ -103,4 +117,9 @@
   <Target Name="CheckVendorAssemblies" BeforeTargets="ResolveReferences" Condition="!Exists('$(VendorAssembliesDir)/VirtualDesktop.Net.dll')">
     <Error Text="请设置 VendorAssembliesDir 指向现有 Virtual Desktop 客户端程序集目录。" />
   </Target>
+  <Target Name="RequireNativeRdpForPublish" BeforeTargets="PrepareForPublish" Condition="'$(Configuration)'=='Release'">
+    <Error Condition="!Exists('../artifacts/native-rdp/libvd_rdp.so') Or !Exists('../artifacts/native-rdp/NativeRdp-LICENSES.txt')"
+           Text="缺少 Android RDP 适配器或许可，请先执行 npm run build:rdp -- android" />
+  </Target>
+  <Import Project="../src/Shared/AdbScreen.targets" />
 </Project>

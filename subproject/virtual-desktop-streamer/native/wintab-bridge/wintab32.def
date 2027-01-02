@@ -1,0 +1,29 @@
+LIBRARY wintab32
+EXPORTS
+    WTInfoA          @20
+    WTOpenA          @21
+    WTGetA           @22
+    WTSetA           @23
+    WTClose          @24
+    WTPacketsGet     @25
+    WTPacket         @26
+    WTEnable         @40
+    WTOverlap        @41
+    WTConfig         @60
+    WTExtGet         @61
+    WTExtSet         @62
+    WTSave           @63
+    WTRestore        @64
+    WTPacketsPeek    @80
+    WTDataGet        @81
+    WTDataPeek       @82
+    WTQueuePacketsEx @83
+    WTQueueSizeGet   @84
+    WTQueueSizeSet   @85
+    WTMgrOpen        @100
+    WTMgrClose       @101
+    WTInfoW          @1020
+    WTOpenW          @1021
+    WTGetW           @1022
+    WTSetW           @1023
+    AascVirtualWintabMarker @2000

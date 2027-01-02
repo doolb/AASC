@@ -128,4 +128,5 @@ var ignoredExplicitPin = await VirtualDesktopClient.Shared.RelayAccountStore.Try
     new Uri(VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayUrl),
     VirtualDesktopClient.Shared.RelayAccountStore.DefaultPublicRelayIpPin, CancellationToken.None, mockDns);
 Check(ignoredExplicitPin == null, "手动指定指纹不触发 IP 自动回退");
-Console.WriteLine("最终通过 " + checks + " 项媒体与带宽检查");
+await ReverseForwardChecks.RunAsync(Check);
+Console.WriteLine("最终通过 " + checks + " 项媒体、双栈隧道与双向端口转发检查");

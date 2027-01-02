@@ -24,18 +24,68 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private readonly Func<IOfficeCapture>? openOffice;
         private readonly bool requireCredentials;
         private readonly Func<bool>? canSwitch;
+        private readonly IDisplayResolutionBackend? resolutionBackend;
+        private readonly Func<(string? Current, RemoteX11DisplayItem[] All)>? readX11Displays;
+        private readonly Func<string, bool>? switchX11Display;
+        private readonly Func<(int Current, RemoteScreenItem[] All)>? readScreens;
+        private readonly Func<int, bool>? switchMonitor;
+        private int activeMonitorIndex;
 
         // 不改变已经发布的插件 SDK。Linux 内嵌宿主显式注入 X11 实现，
         // Windows 的无参入口继续使用当前用户的默认交互桌面。
         internal RemoteGamepadPlugin(IAppWindows? windows, Func<IOfficeCapture>? office = null,
-            bool requireCredentials = false, Func<bool>? canSwitch = null)
+            bool requireCredentials = false, Func<bool>? canSwitch = null,
+            IDisplayResolutionBackend? resolutionBackend = null,
+            Func<(string? Current, RemoteX11DisplayItem[] All)>? readX11Displays = null,
+            Func<string, bool>? switchX11Display = null,
+            Func<(int Current, RemoteScreenItem[] All)>? readScreens = null,
+            Func<int, bool>? switchMonitor = null)
         {
             appWindows = windows;
             this.canSwitch = canSwitch;
             openOffice = office;
             this.requireCredentials = requireCredentials;
+            this.resolutionBackend = resolutionBackend;
+            this.readX11Displays = readX11Displays;
+            this.switchX11Display = switchX11Display;
+            this.readScreens = readScreens ?? (DirectScreenCapture.IsSupported ? ReadWindowsScreens : (Func<(int, RemoteScreenItem[])>?)null);
+            this.switchMonitor = switchMonitor ?? (DirectScreenCapture.IsSupported ? SwitchWindowsMonitor : (Func<int, bool>?)null);
             if (openOffice == null && DirectScreenCapture.IsSupported && Environment.UserInteractive)
-                openOffice = () => new DirectScreenCapture();
+                openOffice = () => new DirectScreenCapture(() => Volatile.Read(ref activeMonitorIndex));
+        }
+
+        private (int Current, RemoteScreenItem[] All) ReadWindowsScreens()
+        {
+            DirectScreenCapture.MonitorDescriptor[] monitorsList = DirectScreenCapture.EnumerateMonitors();
+            if (monitorsList.Length == 0) return (0, Array.Empty<RemoteScreenItem>());
+            int current = Volatile.Read(ref activeMonitorIndex);
+            if (current < 0 || current >= monitorsList.Length)
+            {
+                current = 0;
+                Volatile.Write(ref activeMonitorIndex, 0);
+            }
+            RemoteScreenItem[] items = new RemoteScreenItem[monitorsList.Length];
+            for (int i = 0; i < monitorsList.Length; i++)
+            {
+                DirectScreenCapture.MonitorDescriptor m = monitorsList[i];
+                items[i] = new RemoteScreenItem
+                {
+                    Index = m.Index,
+                    Width = m.Width,
+                    Height = m.Height,
+                    Primary = m.Primary,
+                    Name = m.DeviceName
+                };
+            }
+            return (current, items);
+        }
+
+        private bool SwitchWindowsMonitor(int targetIndex)
+        {
+            DirectScreenCapture.MonitorDescriptor[] monitorsList = DirectScreenCapture.EnumerateMonitors();
+            if (targetIndex < 0 || targetIndex >= monitorsList.Length) return false;
+            Volatile.Write(ref activeMonitorIndex, targetIndex);
+            return true;
         }
 
         private readonly object gate = new object();
@@ -71,6 +121,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private Task? telemetryOutput;
         private DirectScreenCapture? screenCapture;
         private VirtualMonitorControl? monitors;
+        private DisplayResolutionControl? displayResolution;
         private readonly HashSet<WebSocket> monitorPeers = new HashSet<WebSocket>();
         private readonly Dictionary<WebSocket, IHostClipboardSession> clipboardPeers = new Dictionary<WebSocket, IHostClipboardSession>();
         private readonly Dictionary<WebSocket, ClipboardFileSession> clipboardFileSessions = new Dictionary<WebSocket, ClipboardFileSession>();
@@ -121,10 +172,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 listener.Prefixes.Add(prefix);
             stop = new CancellationTokenSource();
             try {
-                listener.Start(); screenCapture = new DirectScreenCapture();
+                listener.Start(); screenCapture = new DirectScreenCapture(() => Volatile.Read(ref activeMonitorIndex));
                 monitors = new VirtualMonitorControl(host as IHostVirtualMonitorServices,
                     () => options!.Read().VirtualMonitor ?? new VirtualMonitorOptions(),
                     state => BroadcastAsync(new RemoteReply { Type="monitor.current", Data=Json(state), Error=state.Error }, stop.Token));
+                displayResolution = new DisplayResolutionControl(resolutionBackend);
                 // 同一插件的本地、辅助和办公连接看到的是同一个 Windows 任务栏。
                 // 未启用时不会查询系统外壳，也不创建定时器。X11 保持原来的窗口能力。
                 if (appWindows is WindowsAppWindows) taskbar = new TaskbarAutoHide(new WindowsTaskbar());
@@ -138,7 +190,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 catch(Exception){originalRelayError="reverse_start_failed";}
                 StartRelayTray();
             }
-            catch { taskbar?.Dispose(); taskbar=null; StopRelayTray(); StopTunnelPluginListener(); monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
+            catch { taskbar?.Dispose(); taskbar=null; StopRelayTray(); StopTunnelPluginListener(); displayResolution?.Dispose(); displayResolution = null; monitors?.Dispose(); monitors = null; screenCapture?.Dispose(); screenCapture = null; listener.Close(); listener = null; stop.Dispose(); stop = null; throw; }
         }
 
         private async Task HandleAsync(HttpListenerContext context, bool tunnelOnly = false)
@@ -153,6 +205,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             AssistedPeer? participant=null;
             AnnotationRooms.Peer? annotator=null;
             SessionDisplay? display=null;
+            DisplayResolutionSession? resolutionSession=null;
             SecurityPeer? security=null;
             FileTransferSession? files=null;
             ClipboardFileSession? clipboardFiles=null;
@@ -253,6 +306,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     if(protocol==2)security=workstation.Open(access,()=>stop?.IsCancellationRequested==false&&
                         assistance.Authorizes(participant)&&access.Current(dataDirectory!));
                     if(protocol==2&&access.Delegated("display"))display=new SessionDisplay();
+                    if(protocol==2&&access.Has("display")&&displayResolution?.Supported==true)resolutionSession=new DisplayResolutionSession();
                     if(protocol==2&&access.HasAnnotations)annotator=AnnotationPeer(socket,send,access,participant,cancel.Token);
                     var turnLease=protocol==2?mediaTurn?.Open(access):null;
                     if(access.Delegated("files.read")||access.Delegated("files.write"))files=new FileTransferSession(dataDirectory!,access);
@@ -271,16 +325,82 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         && (canSwitch?.Invoke() ?? true)
                         ? new WindowCatalog(appWindows, () => !participant.Closing &&
                             (!access.Assisted || assistance.Authorizes(participant)) && access.Current(dataDirectory!),
-                            autoHide: access.HasTaskbarAutoHide ? taskbar : null)
+                            autoHide: access.HasTaskbarAutoHide ? taskbar : null,
+                            onMoveStart: targetId =>
+                            {
+                                // 远端单窗口触发系统标题栏移动时，立即释放远端左键以终止移动循环，并通知客户端接管拖动本机窗口。
+                                if (participant.Closing || cancel.IsCancellationRequested) return;
+                                try { session?.SendInput(new HostInputCommand { Kind = HostInputKind.MouseUp, Code = 1 }); }
+                                catch (Exception) { }
+                                _ = Task.Run(async () =>
+                                {
+                                    try
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply { Type = "window.moveStart", Target = targetId }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (Exception) { }
+                                });
+                            },
+                            onWindowUpdated: (targetId, bounds, title) =>
+                            {
+                                // 远端聚焦窗口最小化、最大化、位置/尺寸、右键菜单或标题变化时实时推送，消除 1.5s 轮询延迟。
+                                if (participant.Closing || cancel.IsCancellationRequested) return;
+                                _ = Task.Run(async () =>
+                                {
+                                    try
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply {
+                                            Type = "window.updated", Target = targetId, WindowBounds = bounds,
+                                            DesktopWidth = bounds.DesktopWidth, DesktopHeight = bounds.DesktopHeight,
+                                            Data = string.IsNullOrEmpty(title) ? null : title
+                                        }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (Exception) { }
+                                });
+                            },
+                            onCursorChanged: (targetId, cursorId) =>
+                            {
+                                // 仅在系统标准光标变化时推送单个整数编号，零图片流量。
+                                if (participant.Closing || cancel.IsCancellationRequested) return;
+                                _ = Task.Run(async () =>
+                                {
+                                    try
+                                    {
+                                        await ReplyAsync(socket, send, new RemoteReply {
+                                            Type = "window.cursor", Target = targetId, Cursor = cursorId
+                                        }, cancel.Token).ConfigureAwait(false);
+                                    }
+                                    catch (Exception) { }
+                                });
+                            })
                         : null;
                     // 专用隧道也只能提示普通插件端口。受限回环监听不对外声明局域网地址。
                     string? lan = LanDeviceHint.Resolve(protocol, access, capabilities.ListenAddress, config.Port);
+                    string? machineName = null;
+                    try
+                    {
+                        string rawName = (Environment.MachineName ?? "").Trim();
+                        if (rawName.Length > 0 && rawName.Length <= 64 && !rawName.Any(char.IsControl))
+                            machineName = rawName;
+                    }
+                    catch (Exception) { }
+                    (string? x11Cur, RemoteX11DisplayItem[] x11All) = readX11Displays != null
+                        ? readX11Displays()
+                        : (null, Array.Empty<RemoteX11DisplayItem>());
+                    (int curMon, RemoteScreenItem[] allScreens) = readScreens != null
+                        ? readScreens()
+                        : (0, Array.Empty<RemoteScreenItem>());
                     await ReplyAsync(socket, send, new RemoteReply { Type = "session.ready", Protocol=protocol,
-                        LanAddress=lan, LanPort=lan == null ? 0 : config.Port,
-                        Office=canOffice, OfficeYuv=canOffice, WindowSwitch=windows!=null,
+                        LanAddress=lan, LanPort=lan == null ? 0 : config.Port, HostName=machineName,
+                        X11Display=x11Cur, X11Displays=x11All.Length > 0 ? x11All : null,
+                        Monitor=allScreens.Length > 0 ? curMon : (int?)null,
+                        Screens=allScreens.Length > 0 ? allScreens : null,
+                        Office=canOffice, OfficeYuv=canOffice, OfficeRfx=canOffice, WindowSwitch=windows!=null,
+                        WindowSingle=windows?.CanSingleWindow==true,
+                        WindowMove=windows?.CanWindowMove==true,
                         TaskbarAutoHide=windows?.CanHideTaskbar==true,
                         WorkstationLock=security?.MayLock==true,EndpointMute=security?.MayMute==true,
-                        SessionDisplay=display!=null,Annotations=annotator!=null,MediaTurn=turnLease!=null,MediaTurnTcp=turnLease?.Tcp==true,
+                        SessionDisplay=display!=null,DisplayResolution=resolutionSession!=null,Annotations=annotator!=null,MediaTurn=turnLease!=null,MediaTurnTcp=turnLease?.Tcp==true,
                         Shortcuts=access.HasShortcuts,AssistanceHost=participant.Host,Assisted=participant.Assisted,ControllerCount=protocol==2?assistance.Count:null,
                         FileRead=access.Delegated("files.read"),FileWrite=access.Delegated("files.write"),FileLimit=files==null?0:FileTransferSession.Limit,
                         Access=access.Profile?.Allow,AccessExpiresAt=access.Profile?.ExpiresAt??0,
@@ -289,6 +409,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         OriginalTunnel=originalAllowed && File.Exists(config.BrowserMediaPath),
                         OriginalTunnelPlugin=originalAllowed && File.Exists(config.BrowserMediaPath) && tunnelPluginPort>0,
                         OriginalTunnelForward=originalAllowed && File.Exists(config.BrowserMediaPath),
+                        OriginalTunnelQuic=originalAllowed && File.Exists(config.BrowserMediaPath) && HasOfficeTransport(config.BrowserMediaPath),
                         OriginalAccount=originalAllowed && !string.IsNullOrWhiteSpace(config.Account) ? config.Account.Trim() : null,
                         OriginalGatewayRunning=originalGateway?.Running==true,OriginalGatewayError=originalGatewayError??(originalGateway!=null && !originalGateway.Running?"gateway_stopped":null),
                         OriginalRelayRunning=originalRelay?.Running==true,OriginalRelayConnected=originalRelay?.Connected==true,OriginalRelayError=originalRelayError??(originalRelay!=null && !originalRelay.Running?"reverse_stopped":null),
@@ -297,6 +418,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         Captures=DirectScreenCapture.SupportedCaptures,
                         Telemetry=access.Has("telemetry")&&File.Exists(config.FeaturesPath),Power=access.Has("power")&&Environment.OSVersion.Platform==PlatformID.Win32NT,
                         Audio=canMedia&&capabilities.Audio,Input=canInput&&capabilities.Input,Gamepad=canInput&&capabilities.Gamepad,Rumble=canInput&&capabilities.Rumble,
+                        Pen=canInput&&capabilities.Input&&IsPenAvailable(session),PenBackend=canInput&&capabilities.Input?ReadPenBackend(session):null,
                         Clipboard=access.Has("clipboard")&&capabilities.Clipboard, ClipboardImage=access.Has("clipboard")&&capabilities.ClipboardImage,
                         ClipboardFiles=ClipboardFileBridge.Supported&&clipboardFiles!=null,ClipboardFileLimit=ClipboardFileBridge.Supported&&clipboardFiles!=null?ClipboardFileBridge.MaxFileBytes:0,
                         TextInput=canInput&&capabilities.TextInput }, cancel.Token).ConfigureAwait(false);
@@ -321,7 +443,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="access_denied"},cancel.Token).ConfigureAwait(false);
                             continue;
                         }
-                        if(request.Type is "window.list" or "window.activate" or "window.release"){
+                        if(request.Type is "window.list" or "window.activate" or "window.release" or "window.resize" or "window.crop"){
                             RemoteReply result = windows == null
                                 ? new RemoteReply { Type="operation.error", Id=request.Id, Error="window_unavailable" }
                                 : await windows.ExecuteAsync(request,cancel.Token).ConfigureAwait(false);
@@ -332,6 +454,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             string? error=HandleTablet(session,video,tabletStream,access,participant,request);
                             if(error!=null||request.Kind!="frame"){
                                 await ReplyAsync(socket,send,new RemoteReply{Type=error==null?"input.accepted":"operation.error",
+                                    Id=request.Id,Error=error},cancel.Token).ConfigureAwait(false);
+                            }
+                            continue;
+                        }
+                        if(request.Type=="input.pen"){
+                            string? error=HandlePen(session,access,participant,request);
+                            if(error!=null){
+                                await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",
                                     Id=request.Id,Error=error},cancel.Token).ConfigureAwait(false);
                             }
                             continue;
@@ -373,6 +503,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                         }
                         switch (request.Type)
                         {
+                            case "display.resolution.status": case "display.resolution.match": case "display.resolution.restore":
+                                if (resolutionSession == null || displayResolution == null)
+                                {
+                                    await ReplyAsync(socket, send, new RemoteReply { Type = "operation.error", Id = request.Id, Error = "unsupported" }, cancel.Token).ConfigureAwait(false);
+                                    break;
+                                }
+                                DisplayResolutionState resState = await displayResolution.ExecuteAsync(resolutionSession, request, monitors, display, cancel.Token).ConfigureAwait(false);
+                                await ReplyAsync(socket, send, new RemoteReply {
+                                    Type = resState.Error == null ? "display.resolution.current" : "operation.error",
+                                    Id = request.Id, Error = resState.Error, Data = Json(resState)
+                                }, cancel.Token).ConfigureAwait(false);
+                                break;
                             case "monitor.session.status":case "monitor.session.add":case "monitor.session.mode":case "monitor.session.end":
                                 var displayReply=await SessionMonitorAsync(display,request,video?.Active==true||mediaOperation is {IsCompleted:false}||
                                     original!=null||rtc!=null,participant,cancel.Token).ConfigureAwait(false);
@@ -394,9 +536,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     break;
                                 }
                                 // 扩展只改变画面的表示，不授予新的输入、文件或剪贴板权限。
-                                bool yuv = request.Data == OfficeWire.YuvExtensions;
-                                bool extended = yuv || request.Data == OfficeWire.Extensions;
-                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended, openOffice!, yuv);
+                                OfficeWire.OfficeMode mode = request.Data == OfficeWire.ClearRfxExtensions
+                                    ? OfficeWire.OfficeMode.ClearRfx
+                                    : request.Data == OfficeWire.YuvExtensions
+                                        ? OfficeWire.OfficeMode.Yuv
+                                        : OfficeWire.OfficeMode.Legacy;
+                                bool extended = mode != OfficeWire.OfficeMode.Legacy || request.Data == OfficeWire.Extensions;
+                                OfficeStream currentOffice = new OfficeStream(streamId, profile, extended, openOffice!, mode,
+                                    windows != null ? windows.ReadFocusedCrop : (Func<OfficeCropRect?>?)null);
                                 office = currentOffice;
                                 mediaCancel?.Dispose();
                                 mediaCancel = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
@@ -475,6 +622,85 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                         catch(ArgumentException) { await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="invalid_bandwidth_profile"},cancel.Token).ConfigureAwait(false);break; }
                                         await BroadcastAsync(new RemoteReply{Type="config.current",Scope="browser.media",Id=request.Id,Data=Json(browserOptions)},cancel.Token).ConfigureAwait(false);break;
                                     }
+                                    if(request.Scope=="desktop.x11Display") {
+                                        if(switchX11Display==null || string.IsNullOrWhiteSpace(request.Target)) {
+                                            await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="unsupported_setting"},cancel.Token).ConfigureAwait(false);break;
+                                        }
+                                        // 切换 X11 DISPLAY 前先停止当前办公流、释放输入并恢复旧 DISPLAY 上的临时分辨率。
+                                        if(office!=null || mediaOperation is {IsCompleted:false}) {
+                                            mediaCancel?.Cancel();
+                                            if(mediaOperation!=null) try{await mediaOperation.ConfigureAwait(false);}catch(Exception){}
+                                            office=null; mediaOperation=null;
+                                        }
+                                        windows?.Reset();
+                                        if(resolutionSession?.Active==true && displayResolution!=null)
+                                            await displayResolution.RestoreAsync(resolutionSession,monitors,display,cancel.Token).ConfigureAwait(false);
+                                        if(!switchX11Display(request.Target!)) {
+                                            await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="display_unavailable"},cancel.Token).ConfigureAwait(false);break;
+                                        }
+                                        (string? switchedCur, RemoteX11DisplayItem[] switchedAll) = readX11Displays != null
+                                            ? readX11Displays()
+                                            : (request.Target, Array.Empty<RemoteX11DisplayItem>());
+                                        (int switchedMonX11, RemoteScreenItem[] switchedScreensX11) = readScreens != null
+                                            ? readScreens()
+                                            : (0, Array.Empty<RemoteScreenItem>());
+                                        await BroadcastAsync(new RemoteReply {
+                                            Type="desktop.displays",
+                                            X11Display=switchedCur,
+                                            X11Displays=switchedAll.Length > 0 ? switchedAll : null,
+                                            Monitor=switchedScreensX11.Length > 0 ? switchedMonX11 : (int?)null,
+                                            Screens=switchedScreensX11.Length > 0 ? switchedScreensX11 : null,
+                                            WindowSwitch=windows!=null,
+                                            WindowSingle=windows?.CanSingleWindow==true,
+                                            WindowMove=windows?.CanWindowMove==true,
+                                            DisplayResolution=resolutionSession!=null,
+                                            Access=access.Profile?.Allow
+                                        }, cancel.Token).ConfigureAwait(false);
+                                        await BroadcastAsync(new RemoteReply {
+                                            Type="config.current", Scope="desktop.x11Display", Id=request.Id,
+                                            Data="{\"x11Display\":\"" + (switchedCur ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}"
+                                        }, cancel.Token).ConfigureAwait(false);
+                                        break;
+                                    }
+                                    if(request.Scope=="desktop.monitor") {
+                                        if(switchMonitor==null || string.IsNullOrWhiteSpace(request.Target) ||
+                                            !int.TryParse(request.Target!.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int targetMonitor)) {
+                                            await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="unsupported_setting"},cancel.Token).ConfigureAwait(false);break;
+                                        }
+                                        // 切换采集显示器前先停止当前办公流并重置单窗口裁剪。
+                                        if(office!=null || mediaOperation is {IsCompleted:false}) {
+                                            mediaCancel?.Cancel();
+                                            if(mediaOperation!=null) try{await mediaOperation.ConfigureAwait(false);}catch(Exception){}
+                                            office=null; mediaOperation=null;
+                                        }
+                                        windows?.Reset();
+                                        if(!switchMonitor(targetMonitor)) {
+                                            await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=request.Id,Error="monitor_unavailable"},cancel.Token).ConfigureAwait(false);break;
+                                        }
+                                        (string? curX11Mon, RemoteX11DisplayItem[] allX11Mon) = readX11Displays != null
+                                            ? readX11Displays()
+                                            : (null, Array.Empty<RemoteX11DisplayItem>());
+                                        (int switchedMon, RemoteScreenItem[] switchedScreens) = readScreens != null
+                                            ? readScreens()
+                                            : (targetMonitor, Array.Empty<RemoteScreenItem>());
+                                        await BroadcastAsync(new RemoteReply {
+                                            Type="desktop.displays",
+                                            X11Display=curX11Mon,
+                                            X11Displays=allX11Mon.Length > 0 ? allX11Mon : null,
+                                            Monitor=switchedMon,
+                                            Screens=switchedScreens.Length > 0 ? switchedScreens : null,
+                                            WindowSwitch=windows!=null,
+                                            WindowSingle=windows?.CanSingleWindow==true,
+                                            WindowMove=windows?.CanWindowMove==true,
+                                            DisplayResolution=resolutionSession!=null,
+                                            Access=access.Profile?.Allow
+                                        }, cancel.Token).ConfigureAwait(false);
+                                        await BroadcastAsync(new RemoteReply {
+                                            Type="config.current", Scope="desktop.monitor", Id=request.Id,
+                                            Data="{\"monitor\":" + switchedMon.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}"
+                                        }, cancel.Token).ConfigureAwait(false);
+                                        break;
+                                    }
                                     if(request.Scope=="input.pointerMode") {
                                         RemoteOptions pointerOptions;
                                         try { pointerOptions=options!.SetAbsolutePointerMode(request.AbsolutePointerMode??""); }
@@ -524,9 +750,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                     bool useRelayStun=turnConfig==null && string.IsNullOrEmpty(ice.StunServer) && originalRelay?.Connected==true && !string.IsNullOrEmpty(originalRelay.StunServer);
                                     string effectiveStun=useRelayStun?originalRelay!.StunServer:ice.StunServer;
                                     int effectivePluginPort=request.EnablePlugin?tunnelPluginPort:0;
+                                    bool useQuic=string.Equals(request.Transport,"quic",StringComparison.OrdinalIgnoreCase) && HasOfficeTransport(config.BrowserMediaPath);
+                                    bool turnTcp=turnConfig!=null && request.TurnTcp;
                                     current=forwardOnly
-                                        ? OriginalTunnelSession.StartForwardOnly(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,0,turnConfig,request.TurnController,useRelayStun)
-                                        : OriginalTunnelSession.Start(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,ice.MediaUdpPort,turnConfig,request.TurnController,useRelayStun,effectivePluginPort,request.EnableForward);
+                                        ? OriginalTunnelSession.StartForwardOnly(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,0,turnConfig,request.TurnController,useRelayStun,useQuic,turnTcp)
+                                        : OriginalTunnelSession.Start(config.BrowserMediaPath,originalBind,message=>{message.Id=originalRequestId;return ReplyAsync(socket,send,message,cancel.Token);},cancel.Token,effectiveStun,ice.MediaUdpPort,turnConfig,request.TurnController,useRelayStun,effectivePluginPort,request.EnableForward,useQuic,turnTcp);
                                 } catch(Exception ex) when(ex is ArgumentException || ex is InvalidOperationException || ex is IOException) {
                                     await ReplyAsync(socket,send,new RemoteReply{Type="operation.error",Id=originalRequestId,Error="original_start_failed",Data=ex.Message},cancel.Token).ConfigureAwait(false);break;
                                 }
@@ -701,7 +929,17 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                                 try
                                 {
                                     await inputTiming.BeforeAsync(request.Kind,request.Code,cancel.Token).ConfigureAwait(false);
-                                    session.SendInput(new HostInputCommand { Kind = kind, VirtualDesktop=request.VirtualDesktop, Code = request.Code, X = request.X, Y = request.Y, Buttons = request.Buttons, LeftTrigger = request.LeftTrigger, RightTrigger = request.RightTrigger, LeftX = request.LeftX, LeftY = request.LeftY, RightX = request.RightX, RightY = request.RightY });
+                                    bool virtualDesktop = request.VirtualDesktop;
+                                    float inputX = request.X, inputY = request.Y;
+                                    if (kind == HostInputKind.MouseMove && !virtualDesktop &&
+                                        DirectScreenCapture.IsSupported &&
+                                        DirectScreenCapture.TryMapToVirtualDesktop(Volatile.Read(ref activeMonitorIndex), inputX, inputY, out float vx, out float vy))
+                                    {
+                                        virtualDesktop = true;
+                                        inputX = vx;
+                                        inputY = vy;
+                                    }
+                                    session.SendInput(new HostInputCommand { Kind = kind, VirtualDesktop=virtualDesktop, Code = request.Code, X = inputX, Y = inputY, Buttons = request.Buttons, LeftTrigger = request.LeftTrigger, RightTrigger = request.RightTrigger, LeftX = request.LeftX, LeftY = request.LeftY, RightX = request.RightX, RightY = request.RightY });
                                     inputTiming.Delivered(request.Kind,request.Code);
                                     await ReplyAsync(socket, send, new RemoteReply { Type = "input.accepted", Id=request.Id }, cancel.Token).ConfigureAwait(false);
                                 }
@@ -952,6 +1190,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     clipboardFiles?.Dispose();
                     await StopOriginalAsync().ConfigureAwait(false);
                     await StopVideoAsync().ConfigureAwait(false);
+                    if(resolutionSession!=null&&displayResolution is {} resCtrl)await resCtrl.RestoreAsync(resolutionSession,monitors,display,CancellationToken.None).ConfigureAwait(false);
                     if(display!=null&&monitors is {} controller)await controller.ReleaseSessionAsync(display).ConfigureAwait(false);
                     if(counted) {
                         lock(gate) { authenticated.Remove(socket!);accessBySocket.Remove(socket!);modernPeers.Remove(socket!);monitorPeers.Remove(socket!);clipboardPeers.Remove(socket!);clipboardFileSessions.Remove(socket!); }
@@ -1014,10 +1253,17 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             Task[] pending;
             lock (gate) pending = workers.ToArray();
             try{if (!Task.WaitAll(pending, 10000)) throw new TimeoutException("插件会话清理超时");}
-            finally{workstation.Stop();monitors?.Dispose();monitors=null;}
+            finally{workstation.Stop();displayResolution?.Dispose();displayResolution=null;monitors?.Dispose();monitors=null;}
             LocalWorker.Stop(telemetry);telemetry=null;
             try{telemetryOutput?.GetAwaiter().GetResult();}catch(Exception){}
             listener = null; stop.Dispose(); stop = null; host = null;
+        }
+
+        private static bool HasOfficeTransport(string browserMediaPath)
+        {
+            string? dir = Path.GetDirectoryName(browserMediaPath);
+            if (string.IsNullOrEmpty(dir)) return false;
+            return File.Exists(Path.Combine(dir, "OfficeTransport.exe")) || File.Exists(Path.Combine(dir, "OfficeTransport"));
         }
     }
 }

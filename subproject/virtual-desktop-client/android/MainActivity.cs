@@ -54,6 +54,13 @@ public sealed partial class MainActivity : Activity
     private readonly HashSet<ushort> physicalKeys = new();
     private PluginSessionClient? auxPlugin;
     private Button clipPullButton = null!, clipPushButton = null!, clipImagePullButton = null!, clipImagePushButton = null!, pointerModeButton = null!;
+    private LinearLayout directDisplayPanel = null!, directX11Row = null!;
+    private Spinner directX11Spinner = null!;
+    private Button directSwitchMonitorButton = null!, directX11SwitchButton = null!;
+    private TextView directDisplayNote = null!;
+    private string[] directX11Targets = [];
+    private int auxScreenCount;
+    private string? pendingDirectDisplayId;
     private Switch clipSyncSwitch = null!;
     private readonly ClipboardImageTransfer clipboardImages=new();
     private bool auxPluginReady, auxTextSupported, auxClipboardSupported, auxClipboardImageSupported, pointerTouchMode;
@@ -164,6 +171,7 @@ public sealed partial class MainActivity : Activity
             status.Text=viewOnly?"仅观看，已释放全部输入":"已允许远端输入";
         };
         groups["media"].AddView(ui.Text("声音通过系统音量调节，视频使用原协议原生播放。",12,"#66758C"));groups["media"].AddView(resetZoom);
+        BuildDirectDisplaySwitcher(ui,groups["media"]);
         BuildStreamQuality(ui,groups["media"]);
         clipPullButton = ui.Button("读取宿主剪贴板并复制", () => { pendingClipboardPullId = Guid.NewGuid().ToString("N"); _ = SendAuxAsync(new { type = "clipboard.get", id = pendingClipboardPullId }); });
         clipPushButton = ui.Button("发送本机剪贴板到宿主", PushLocalClipboard);
@@ -315,6 +323,7 @@ public sealed partial class MainActivity : Activity
                 QualityFolder=FilesDir!.AbsolutePath
             };
             current.Feedback = (left, right) => RunOnUiThread(() => { if(ReferenceEquals(session,current))ApplyVibration(left,right); });
+            current.MonitorSwitchChanged = () => RunOnUiThread(() => { if(ReferenceEquals(session,current))RefreshDirectDisplayUi(); });
             current.ViewOnly=viewOnly;session = current;
 #if VD_TEST_PROFILE
             if(lanTest!=null){current.LanTest=true;current.Feedback=null;current.ViewOnly=true;}
@@ -466,6 +475,112 @@ public sealed partial class MainActivity : Activity
     private Spinner qualityRate=null!,qualityFps=null!;
     private TextView qualityStatus=null!;
 
+    private void BuildDirectDisplaySwitcher(NativeUi ui, LinearLayout parent)
+    {
+        directDisplayPanel = ui.Column();
+        directDisplayPanel.Visibility = ViewStates.Gone;
+        parent.AddView(directDisplayPanel);
+        directDisplayPanel.AddView(ui.Text("切换远程显示", 16));
+        directDisplayNote = ui.Text("", 12, "#66758C");
+        directDisplayPanel.AddView(directDisplayNote);
+
+        directSwitchMonitorButton = ui.Button("切换下一块屏幕（原协议）", () =>
+        {
+            if (session?.SwitchMonitor() == true)
+                directDisplayNote.Text = "已请求切换远程屏幕…";
+            else
+                directDisplayNote.Text = "当前会话暂不支持原协议切屏";
+        }, true);
+        directSwitchMonitorButton.Visibility = ViewStates.Gone;
+        directDisplayPanel.AddView(directSwitchMonitorButton);
+
+        directX11Row = ui.Row();
+        directX11Row.Visibility = ViewStates.Gone;
+        directX11Spinner = new Spinner(this) { ContentDescription = "远程 X11 会话" };
+        directX11SwitchButton = ui.Button("切换会话", () =>
+        {
+            if (!auxPluginReady || pendingDirectDisplayId != null) return;
+            int pos = directX11Spinner.SelectedItemPosition;
+            if (pos < 0 || pos >= directX11Targets.Length) return;
+            string target = directX11Targets[pos];
+            pendingDirectDisplayId = "vd-disp-" + Guid.NewGuid().ToString("N");
+            directX11SwitchButton.Enabled = false;
+            directDisplayNote.Text = $"正在切换至 X11 会话 {target}…";
+            _ = SendAuxAsync(new { type = "config.set", id = pendingDirectDisplayId, scope = "desktop.x11Display", target });
+        }, true);
+        directX11Row.AddView(directX11Spinner, new LinearLayout.LayoutParams(0, -2, 1));
+        directX11Row.AddView(directX11SwitchButton, new LinearLayout.LayoutParams(-2, -2));
+        directDisplayPanel.AddView(directX11Row);
+    }
+
+    private void BindAuxDisplays(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return;
+        string currentX11 = payload.TryGetProperty("x11Display", out var curX11) && curX11.ValueKind == JsonValueKind.String
+            ? curX11.GetString() ?? "" : "";
+        List<string> labels = [], values = [];
+        int selected = 0;
+        if (payload.TryGetProperty("x11Displays", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in arr.EnumerateArray())
+            {
+                string disp = item.TryGetProperty("display", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() ?? "" : "";
+                if (disp.Length == 0) continue;
+                int w = item.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out int wv) ? wv : 0;
+                int h = item.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out int hv) ? hv : 0;
+                if (disp == currentX11) selected = values.Count;
+                values.Add(disp);
+                labels.Add(w > 0 && h > 0 ? $"{disp} · {w}×{h}" : disp);
+            }
+        }
+        directX11Targets = values.ToArray();
+        if (labels.Count > 0)
+        {
+            directX11Spinner.Adapter = new ArrayAdapter<string>(this, global::Android.Resource.Layout.SimpleSpinnerDropDownItem, labels);
+            directX11Spinner.SetSelection(selected);
+        }
+        auxScreenCount = payload.TryGetProperty("screens", out var scr) && scr.ValueKind == JsonValueKind.Array
+            ? scr.GetArrayLength() : 0;
+        if (pendingDirectDisplayId == null)
+        {
+            directDisplayNote.Text = values.Count > 0
+                ? $"当前 X11 会话：{currentX11}" + (auxScreenCount > 0 ? $" · 共 {auxScreenCount} 块屏幕" : "")
+                : (auxScreenCount > 1 ? $"检测到 {auxScreenCount} 块屏幕，可点击轮切" : "");
+        }
+        RefreshDirectDisplayUi();
+    }
+
+    private void RefreshDirectDisplayUi()
+    {
+        if (IsDestroyed || directDisplayPanel == null) return;
+        bool hasNativeSwitch = session != null && (session.CanSwitchMonitor || auxScreenCount > 1);
+        bool hasX11 = auxPluginReady && directX11Targets.Length > 0;
+        directSwitchMonitorButton.Visibility = hasNativeSwitch ? ViewStates.Visible : ViewStates.Gone;
+        directSwitchMonitorButton.Enabled = hasNativeSwitch && connected;
+        directX11Row.Visibility = hasX11 ? ViewStates.Visible : ViewStates.Gone;
+        directX11SwitchButton.Enabled = hasX11 && pendingDirectDisplayId == null;
+        directDisplayPanel.Visibility = (hasNativeSwitch || hasX11) ? ViewStates.Visible : ViewStates.Gone;
+        if (hasNativeSwitch && !hasX11 && string.IsNullOrEmpty(directDisplayNote.Text))
+            directDisplayNote.Text = "宿主存在多块显示器，点击按钮轮切画面。";
+    }
+
+    private void ResetAuxDisplayUi()
+    {
+        directX11Targets = [];
+        auxScreenCount = 0;
+        pendingDirectDisplayId = null;
+        RefreshDirectDisplayUi();
+    }
+
+    private void ResetDirectDisplayUi()
+    {
+        directX11Targets = [];
+        auxScreenCount = 0;
+        pendingDirectDisplayId = null;
+        if (directDisplayNote != null) directDisplayNote.Text = "";
+        RefreshDirectDisplayUi();
+    }
+
     private void BuildStreamQuality(NativeUi ui,LinearLayout parent)
     {
         qualityPanel=ui.Column();
@@ -517,6 +632,7 @@ public sealed partial class MainActivity : Activity
             if(available)routeButton.Text=session!.TunnelPath+" · "+(session.ViaTurn?"重连切回直达":"重连切至授权中转");
         }
         BindStreamQuality(value?session?.Quality:null);
+        RefreshDirectDisplayUi();
         connected = value;handle?.SetActive(value);if(!value)handle?.RestoreOrientation();
         ShowControls(!value);
         metricsView.Visibility = value ? ViewStates.Visible : ViewStates.Gone;
@@ -573,6 +689,7 @@ public sealed partial class MainActivity : Activity
         ReleaseControls();videoPointer?.Reset(true);var current = session; session = null; metrics?.Dispose(); metrics = null;
         auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false;clipboardImages.Reset();
         lastSyncedClipboard = lastSyncedClipboardImageHash = pendingClipboardPullId = null;
+        ResetDirectDisplayUi();
         clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false;
         BindPublicFiles(null);
         var aux = auxPlugin; auxPlugin = null; if (aux != null) _ = aux.DisposeAsync();
@@ -652,7 +769,7 @@ public sealed partial class MainActivity : Activity
         auxPlugin = aux;
         aux.Message = message => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxMessage(message); });
         aux.ClipboardImage = bytes => { var copy = bytes.ToArray(); RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) OnAuxClipboardImage(copy); }); };
-        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipboardImages.Reset(); pendingClipboardPullId = null; BindPublicFiles(null); clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
+        aux.Failed = _ => RunOnUiThread(() => { if (ReferenceEquals(auxPlugin, aux)) { auxPluginReady = auxTextSupported = auxClipboardSupported = auxClipboardImageSupported = false; clipboardImages.Reset(); pendingClipboardPullId = null; BindPublicFiles(null); ResetAuxDisplayUi(); clipPullButton.Enabled = clipPushButton.Enabled = clipImagePullButton.Enabled = clipImagePushButton.Enabled = clipSyncSwitch.Enabled = pointerModeButton.Enabled = false; } });
         return aux;
     }
     private void OnAuxMessage(JsonElement message)
@@ -670,8 +787,27 @@ public sealed partial class MainActivity : Activity
                     pointerModeButton.Enabled = true;
                     if (auxPlugin?.Files is { Enabled: true } pubFiles) BindPublicFiles(pubFiles);
                     if (auxClipboardSupported && clipSyncSwitch.Checked) _ = SendAuxAsync(new { type = "clipboard.subscribe", enabled = true });
+                    BindAuxDisplays(message);
+                    break;
+                case "desktop.displays":
+                    BindAuxDisplays(message);
+                    break;
+                case "operation.error":
+                    if (message.TryGetProperty("id", out var errIdEl) && errIdEl.ValueKind == JsonValueKind.String && errIdEl.GetString() == pendingDirectDisplayId)
+                    {
+                        pendingDirectDisplayId = null;
+                        string? err = message.TryGetProperty("error", out var eEl) && eEl.ValueKind == JsonValueKind.String ? eEl.GetString() : null;
+                        directDisplayNote.Text = err == "display_unavailable" ? "目标 X11 会话不可用" : "切换显示失败：" + (err ?? "unknown");
+                        RefreshDirectDisplayUi();
+                    }
                     break;
                 case "config.current":
+                    if (message.TryGetProperty("id", out var cfgIdEl) && cfgIdEl.ValueKind == JsonValueKind.String && cfgIdEl.GetString() == pendingDirectDisplayId)
+                    {
+                        pendingDirectDisplayId = null;
+                        directDisplayNote.Text = "已切换远程显示。";
+                        RefreshDirectDisplayUi();
+                    }
                     if (message.TryGetProperty("data", out var cfgData) && cfgData.ValueKind == JsonValueKind.String)
                     {
                         using var cfg = JsonDocument.Parse(cfgData.GetString() ?? "{}");

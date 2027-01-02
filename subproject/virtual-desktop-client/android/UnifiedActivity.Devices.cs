@@ -40,6 +40,7 @@ public sealed partial class UnifiedActivity
         });
         heading.AddView(relayRefreshBtn,new LinearLayout.LayoutParams(-2,-2));
         card.AddView(heading);
+        card.AddView(ui.Button("VNC · RDP · 手机",()=>StartActivity(typeof(NativeDesktopActivity))));
         Button manual=ui.Button("手动连接",()=>{
             address.RequestFocus();
             address.RequestRectangleOnScreen(new Rect(0,0,address.Width,address.Height),false);

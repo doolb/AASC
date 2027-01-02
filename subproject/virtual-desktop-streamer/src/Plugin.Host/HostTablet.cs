@@ -113,6 +113,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
         private void DropOwner()
         {
+            CancelPenInternal();
             CancelTouches();
             try{backend.ReleaseInput();}finally{inputOwner=null;}
         }

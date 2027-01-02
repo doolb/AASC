@@ -297,3 +297,170 @@ test:linux:fusion.ready:
 test:linux:fusion.icons:
   允许在时限内从后续回复补齐延迟的图标，要求每个标识均固定，最终逐项核验
 ```
+
+## Linux 统一宿主全量对齐规格（单窗口、虚拟分辨率、动态 X11 Display 与公网入网）
+
+```text
+PROJECT UnifiedHost.Platform:
+  OWN migrated platform sources under tools/UnifiedHost.Platform/Platform/
+  NO references to subproject/virtual-desktop-server
+
+MODULE RemoteGamepadPlugin:
+  CONSTRUCTOR accepts optional:
+    resolutionBackend: IDisplayResolutionBackend? (default WindowsDisplayResolutionBackend)
+    readX11Displays: Func<(string? Current, RemoteX11DisplayItem[] All)>?
+    switchX11Display: Func<string, bool>?
+  ON RemoteAccess.Allows(config.set):
+    scope "desktop.x11Display" | "desktop.monitor" -> Has("display")
+  ON session.ready:
+    Include DisplayResolution, X11Display, X11Displays (when provided)
+  ON config.set (scope == "desktop.x11Display"):
+    Require switchX11Display != null AND access.Has("display")
+    Stop active office/video stream + restore active displayResolution + reset windows
+    Call switchX11Display(request.Target)
+    Broadcast config.current + desktop.displays (with updated x11Display / x11Displays)
+
+MODULE LinuxUnifiedHost:
+  ON X11Connection.DiscoverDisplays():
+    Parse MIT Xauthority binary records (family/addr/displayNumber/name/data) for each candidate file
+    FOR each candidate :<num>:
+      Select ONLY candidate Xauthority files containing displayNumber == <num> or wildcard ""
+      Probe xcb_connect with matching Xauthority files first (avoids libxcb stderr "Authorization required" from mismatched cookies)
+      IF no matching Xauthority succeeded AND no matching files existed:
+        Probe xcb_connect once with null XAUTHORITY for unauthenticated local X11
+  ON DesktopCapture & vd-vaapi-capture (Linux 原协议零拷贝与高性能管线):
+    RuntimeHostConfigurationOption: System.Threading.ThreadPool.UnfairSemaphoreSpinLimit = 0 (消除 .NET 线程池空闲前 70 次 sched_yield 自旋)
+    PRIMARY (Linux auto/h264_vaapi, when vd-vaapi-capture binary present & DRI3 available):
+      Spawn vd-vaapi-capture <srcX> <srcY> <srcW> <srcH> <outW> <outH> <fps> <kbps> <gop> /dev/dri/renderD128
+      Create single GPU xcb_pixmap_t + export DMA-BUF via xcb_dri3_buffer_from_pixmap + import VAAPI DRM_PRIME v1 surface
+      Configure h264_vaapi with compression_level=7, bf=0, slices=1, aud=0, sei=0, rc_mode=VBR (maxrate=kbps, bit_rate=min(kbps, max(1000, kbps*7/10))), long GOP=max(fps*2, 60)
+      Monitor non-blocking stdin pipe for 1-byte 'K' command -> set force_idr=1 for next frame (<16ms on-demand IDR)
+      Per frame (paced at fps):
+        Drain XFixesCursorNotify & XDamageNotify; query cursor position
+        IF first frame OR desktop dirty OR cursor moved/changed OR force_idr:
+          Reset static_frames = 0
+          IF first frame OR desktop dirty OR cursor moved/changed:
+            xcb_damage_subtract BEFORE xcb_copy_area (GPU-to-GPU blit)
+            XRender GPU composite cursor onto pixmap
+            VAAPI VPP GPU BGRX->NV12 (+ GPU scale if outW/outH != srcW/srcH)
+        ELSE (idle static screen):
+          static_frames++
+          IF static_frames > 12 (~200ms unchanged) AND (static_frames % max(1, fps/3)) != 0:
+            Skip avcodec_send_frame (adaptive ~3 fps keepalive when static, <0.5 Mbps; instant 60 fps resume on any XDamage/cursor event or 'K' IDR)
+            Sleep until next frame tick; continue
+          Reuse last NV12 VAAPI hardware surface directly (0 copy / 0 VPP)
+        IF force_idr -> send_frame->pict_type = AV_PICTURE_TYPE_I; force_idr = 0
+        Encode via libavcodec h264_vaapi
+        Set flags bit0=keyFrame; when !keyFrame AND 4-byte Annex-B prefix AND first NAL type==1 (single slice), set flags bit1=single4ByteNal
+        Emit [4B len LE][1B flags][H.264 Annex-B] in a single writev() syscall to stdout (0 fMP4 mux/demux)
+      C# TryCaptureVaapiNativeAsync runs on a dedicated LongRunning blocking thread:
+        Expose RequestKeyFrame() on IOriginalDesktopCaptureBackend -> writes 'K' to active vd-vaapi-capture stdin immediately (avoids restarting encoder on ForceKeyFrame)
+        Synchronously ReadExactly(5B header + payload) on reused growable frame buffer (0 async ThreadPool hops, 0 per-frame CancelAfter)
+        Lightweight 1-second timer watchdog compares lastActivityTick against 3.5s (pre-first-frame) / 12s (streaming) timeout and kills stalled child
+        WHEN (flags & 0x02) != 0 -> O(1) zero-scan FormatSingle4ByteNal (in-place 3B Annex-B offset or 4B AVCC length); keyframes still run full FormatNalsSlice
+      IF fails before first frame (e.g. Xvnc without DRI3) -> seamlessly fallback to FFmpeg
+    FALLBACK (FFmpeg):
+      IF encoder == "h264_vaapi" AND vaapiGpuScale:
+        Use -filter_threads 1, -vaapi_device /dev/dri/renderD128
+        1:1 no-scale: format=bgr0,setsar=1,hwupload,scale_vaapi=format=nv12 (省去冗余缩放)
+        Scaled:       format=bgr0,setsar=1,hwupload,scale_vaapi=w=<W>:h=<H>:format=nv12 (保持默认缩放画质)
+        Encoder: -c:v h264_vaapi -threads 1 -compression_level 7
+        IF fails before first frame -> fallback to CPU swscale VAAPI -> h264_qsv -> libx264
+    Linux PlatformAudioCaptureBackend:
+      Run on a single dedicated LongRunning blocking thread (0 PeriodicTimer(10ms), 0 Channel, 0 ThreadPool hops)
+      Start parec (48kHz/2ch/s16le, --latency-msec=20); use libc poll(SafeHandle fd, POLLIN, 60ms active / 20ms idle) + synchronous read into 3840B buffer
+      Every 1920B (10ms) deliver immediately to SendAudioPcm (preserves 1920B protocol contract); on poll timeout/suspend or missing endpoint, emit paced 1920B Silence blocks
+      Windows path retains WASAPI + PeriodicTimer(10ms) + 16-slot ring buffer
+    ObfT_3DC0.Write() (AES-256-CBC stream framing):
+      Use per-instance 4096-byte CSPRNG padding pool refilled via RandomNumberGenerator.Fill once per 256 writes (eliminates 99.6% per-packet RAND_bytes syscalls while keeping identical wire format & CSPRNG padding)
+    GOP = max(1, fps * 3 / 10) (~300ms, within 350ms ForceKeyFrame window, 33% fewer IDRs)
+    Reuse single CancellationTokenSource + kill registration across MP4 boxes in CaptureAsync
+    Reuse 3840-byte parec read buffer in DesktopAudio.RunAsync
+  ON Linux Clipboard & Chinese TextInput (原协议 + 辅助插件 + 办公模式全支持):
+    Default enable Clipboard when /usr/bin/xclip exists (unless --no-clipboard)
+    X11Desktop.RequireLogin(fresh=false) caches loginctl result for 2000 ms (fresh=true still real-time)
+    XcbDesktop.ReadClipboardOwner() reuses already-open XCB connection + cached CLIPBOARD atom (0 per-poll xcb_connect)
+    LinuxPluginBackend implements IHostClipboardBackend & IHostClipboardImageBackend:
+      Advertise Clipboard, ClipboardImage, TextInput in GetCapabilities()
+      Require desktop unlocked before read/write; PollClipboard returns immediately whenever owner == lastClipboardOwner (even when empty, 0 idle xclip forks) + SHA-256 deduplication
+    X11Input.Text(text):
+      When /usr/bin/xclip available: write UTF-8 to X11 CLIPBOARD (suppressing clipboard echo) and inject Ctrl+Shift+V (if focused WM_CLASS is a terminal) or Ctrl+V (otherwise); fallback to Ctrl+Shift+U Unicode hex when xclip absent
+  ON OriginalControlSessionHandler + UnifiedDesktopService (Linux 原协议动态切换 DISPLAY):
+    Expose RequestDisplayReload() / UnifiedDesktopService.NotifyDisplaySwitched()
+    VideoLoopAsync waits on event-driven SemaphoreSlim wakeup (signaled on SwitchMonitor / Reload / ForceKeyFrame / Profile change; idle timeout 500 ms; active keyframe wait 40 ms) instead of unconditional 40 ms polling
+    ON display reload OR SwitchMonitor cycling across X11 displays (:0 <-> :1):
+      Break current capture segment immediately via wakeup signal without closing 4-channel TCP session
+      Call input.ReloadDisplay() -> release held keys/buttons & reopen XTEST on new DISPLAY
+      Re-enumerate displays, reset monitor=0 & sentFormat=null, emit FormatChanged & restart capture on new DISPLAY
+    Wire bidirectional sync with LinuxPlugins (config.set desktop.x11Display -> NotifyDisplaySwitched; SwitchMonitor -> SwitchDisplayTarget + broadcast desktop.displays)
+  ON startup (Program.cs):
+    X11Connection.EnsureActiveDisplay(null) // 自动识别当前用户的 :0 (/tmp/xauth_*) 与 :1 (~/.Xauthority)
+    IF --join passed:
+      Ensure plugin directory (0700), plugin-token.txt (0600, 32+ chars), remote-gamepad.json (browserMediaPath)
+      Locate BrowserMedia binary (same dir or build output) and run relay join enrollment
+  ON X11Desktop:
+    Support SwitchDisplay(targetDisplay) -> atomic X11Connection.SelectDisplay + refresh login/screen
+    Expose HasLogin (whether current DISPLAY is tracked by systemd-logind)
+  ON XcbDesktop.RequireDesktop(fresh):
+    RequireLogin(fresh) // 若有 logind 会话，强制校验 LockedHint=no 且 Active=yes
+    IF !fresh AND now < screensaverCheckedUntil -> allow (200 ms 短期缓存，避免发包循环内每秒数百次同步 X11 往返)
+    Query xcb_screensaver_query_info -> read state (offset 1) and kind (offset 24)
+    IF state in {0 (OFF), 3 (DISABLED)} -> update screensaverCheckedUntil (+200 ms), allow
+    IF HasLogin AND state == 1 (ON) AND kind == 0 (BLANKED):
+      Re-verify RequireLogin(fresh=true) // 复位空闲黑屏前强制实时核验未锁屏
+      Call xcb_force_screen_saver(RESET) + xcb_flush -> update screensaverCheckedUntil (+200 ms), allow
+    ELSE -> screensaverCheckedUntil = 0; throw UnauthorizedAccessException (外部屏保/真正锁屏/无 logind 私有会话仍严格拦截)
+  ON XcbDesktop.ReadActiveScreen(activeIndex):
+    Reuse already-open XCB connection for xcb_randr_get_monitors (no per-frame xcb_connect/xauth/disconnect)
+  ON X11OfficeCapture (implements IOfficeCapture + IOfficeDirtyHint + IOfficeWaitable):
+    Init optional XDamage (XCB_DAMAGE_REPORT_LEVEL_BOUNDING_BOX) + RandR ScreenChangeNotify + MIT-SHM segment (shmctl IPC_RMID immediately)
+    Expose WaitForNextFrameAsync(maxDelayMs, stop): when XDamage active, poll(xcb_get_file_descriptor(connection), POLLIN, min(maxDelayMs, 250ms)) -> wakes in <0.5ms on DamageNotify, 4Hz idle instead of 40Hz polling
+    Maintain double-buffered reusable byte[] (buffers[0], buffers[1]) to avoid 8.3 MB/frame LOH GC
+  ON LinuxPluginBackend.StartAudio (办公模式音频批处理与静音抑制):
+    Zero-copy read via MemoryMarshal.TryGetArray; detect digital silence via Vector/Span ContainsAnyExcept((byte)0)
+    After 200ms continuous all-zero silence, suppress empty WebSocket PCM sends until first non-zero block arrives (0ms resume)
+    Coalesce active PCM blocks into 40ms (7680B) batches before publishing to HostMediaHub (cuts WebSocket frames from 100/s to 25/s when active and 0/s when silent)
+    ON ReadOffice(out reset):
+      RequireDesktop(fresh=false)
+      Drain non-blocking xcb_poll_for_event -> accumulate DamageNotify dirty rect + detect RandR screen change
+      Refresh active screen via ReadActiveScreen only on init / RandR event / monitor switch / 1000 ms safety interval
+      IF area changed OR no previous frame:
+        reset = true; grab full area via MIT-SHM (fallback xcb_get_image) + SIMD Vector128<uint> single-pass opaque BGRX copy into buffers[0]
+        Copy buffers[0] -> buffers[1]; clear prevDirty; LastDirtyBounds = null; return lastFrame
+      IF XDamage active AND no dirty rect intersects area:
+        reset = false; LastDirtyBounds = null; return cached lastFrame (ReferenceEquals fast path -> 0 capture / 0 diff / 0 alloc)
+      ELSE:
+        Select nextSlot = 1 - activeSlot; sync ONLY prevDirty rows from buffers[activeSlot] -> buffers[nextSlot]
+        Call xcb_damage_subtract(0, 0) + xcb_flush BEFORE grabbing pixels (zero missed concurrent pixels)
+        Grab ONLY clipped dirty rect (or full area if >60% dirty / no XDamage) via MIT-SHM (fallback xcb_get_image) + SIMD Vector128<uint> copy
+        Update activeSlot, prevDirty, LastDirtyBounds -> OfficeEncoder skips clean regions outside LastDirtyBounds (unless crop changed or repair due)
+  ON LinuxPlugins:
+    Provide XcbDesktop (implementing IMoveAwareAppWindows: Bounds/ActivateWindowAsync/ResizeAsync/WatchFocusedWindow + CreatedOrder + Active)
+    Provide X11DisplayResolutionBackend to RemoteGamepadPlugin
+    Provide readX11Displays & switchX11Display & readScreens callbacks to RemoteGamepadPlugin
+  ON XvncRefreshKeepalive (TigerVNC 1.16+ 无客户端 1 FPS VBlank 兼容):
+    Detect current DISPLAY (":N") against /proc/<pid>/cmdline owned by current UID matching Xvnc :N
+      Parse -rfbport (default 5900+N) & -rfbauth (default ~/.config/tigervnc/passwd or ~/.vnc/passwd)
+      Normal Xorg (e.g. :0) -> no-op, zero connections opened
+    Manage reference-counted active lease Acquire() -> IDisposable:
+      Acquired when X11OfficeCapture opens (office stream) OR UnifiedDesktopService serves an Original Protocol session
+      Connect loopback 127.0.0.1:<rfbport>, negotiate RFB 003.008:
+        Prefer None (1) or VncAuth (2) using pure managed FIPS-46 DES (no libvncclient / OpenSSL legacy provider dependency)
+        Send ClientInit(shared=1), read ServerInit, NEVER send FramebufferUpdateRequest or input
+        Run quiet async drain loop for sporadic server control messages (0 B/s steady-state traffic)
+      On last lease Dispose() -> immediately close loopback socket so Xvnc returns to 1 FPS power saving
+      On SwitchDisplayTarget / CycleX11Display -> call OnDisplayChanged() to drop old connection and re-evaluate new DISPLAY
+```
+
+## 远程 Wintab 数位板适配伪代码
+
+```text
+MODULE LinuxPluginBackend (implements IHostPenBackend):
+  PenOutput = new LinuxPenOutput(desktop, windows) // 基于 /dev/uinput 懒创建 AASC Virtual Wintab Pen
+  ON SwitchDisplayTarget / RecreateInput / Dispose:
+    先调用 PenOutput.Cancel() 安全抬笔离屏，避免切 DISPLAY 或切显示器残留按压状态
+
+MODULE WindowsPluginBackend (implements IHostPenBackend):
+  PenOutput = new WindowsPenOutput() // 写入 Local\AascWintabBridgeV1_Shm 供原生 x64/x86 虚拟 wintab32.dll 消费
+```
+// 完整线缆协议（PenWire Kind=6）、共享内存 ABI、wintab32.dll 打包与 uinput 状态机见 virtual-desktop-streamer/docs/spec/wintab-pen.md

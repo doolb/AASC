@@ -45,7 +45,10 @@ internal class TunnelChannelPlan(OriginalTunnelOptions options) : IDisposable
 {
     private int tcpSeen, udpSeen;
     internal PortForwardManager? Forward { get; private set; }
+    internal virtual string GatewayPath => "/original";
+    internal virtual string SessionName => "原协议聚合";
     internal virtual bool ProxyOriginal => !options.ForwardOnly;
+    internal virtual bool SupportsQuic => true;
     internal virtual bool CanRelay => options.AllowTurn;
     internal virtual RTCPeerConnection CreatePeer(RTCConfiguration configuration) => new(configuration);
 
@@ -61,10 +64,17 @@ internal class TunnelChannelPlan(OriginalTunnelOptions options) : IDisposable
     internal virtual object Offer(string id, string data, bool allowTurn, bool enablePlugin) =>
         new { type = "rtc.original.offer", id, data, allowTurn, enablePlugin, enableForward = Forward != null, forwardOnly = options.ForwardOnly };
 
+    internal virtual object Offer(string id, string data, bool allowTurn, bool enablePlugin, string? transport, bool turnTcp) =>
+        string.IsNullOrEmpty(transport) && !turnTcp
+            ? Offer(id, data, allowTurn, enablePlugin)
+            : new { type = "rtc.original.offer", id, data, allowTurn, turnTcp, transport, enablePlugin, enableForward = Forward != null, forwardOnly = options.ForwardOnly };
+
     // ForwardTcp、ForwardUdp 分别只接纳第一个通道。其余标签由原协议注册表继续做白名单检查。
-    internal virtual bool Register(RTCDataChannel channel)
+    internal virtual bool Register(RTCDataChannel channel) => Register(new SipsorceryTunnelChannel(channel));
+
+    internal virtual bool Register(ITunnelChannel channel)
     {
-        switch (channel.label)
+        switch (channel.Label)
         {
             case "ForwardTcp":
                 if (Interlocked.Exchange(ref tcpSeen, 1) == 0) Forward?.AttachTcp(channel);
@@ -74,7 +84,7 @@ internal class TunnelChannelPlan(OriginalTunnelOptions options) : IDisposable
                 break;
             default: return false;
         }
-        options.Diagnostic?.Invoke($"DataChannel 注册 · {channel.label} · dcId={channel.id}");
+        options.Diagnostic?.Invoke($"DataChannel 注册 · {channel.Label} · dcId={channel.ChannelId}");
         return true;
     }
 
@@ -125,8 +135,14 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     private readonly ClientWebSocket signal;
     private RelayWebSocketStream? reverseStream;
     private HttpMessageInvoker? reverseHttp;
-    private RTCPeerConnection peer=null!;
+    private RTCPeerConnection? peer;
+    private OfficePeer? quicPeer;
+    private QuicTunnelMux? quicMux;
+    private OfficePath? quicPath;
+    private string? remoteQuicAnswer;
+    private bool quicMode;
     private readonly TunnelChannelPlan plan;
+    internal TunnelChannelPlan ChannelPlan => plan;
     private readonly UdpClient? discovery;
     private readonly Dictionary<string,StreamState> streams=new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> localIce=new();
@@ -152,7 +168,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     private bool tcpFallback;
     private long lastGrant;
     private long tunnelRttMs=-1;
-    private bool rttProbeSupported,audioOpusSupported,inputBitrateCapSupported,pluginChannelSupported,portForwardSupported,forwardOnlySupported;
+    private bool rttProbeSupported,audioOpusSupported,inputBitrateCapSupported,pluginChannelSupported,portForwardSupported,forwardOnlySupported,quicTunnelSupported;
     private volatile bool audioOpusEnabled,inputBitrateCapEnabled;
     private string stage="初始化";
     private readonly long createdAt=Environment.TickCount64;
@@ -162,15 +178,17 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         internal bool TimedOut {get;}=timedOut;
     }
     // 反向代理只负责信令，实际数据路径以 ICE 最终选中的候选对为准。
-    internal IPEndPoint? SelectedRemote=>peer.GetRtpChannel().NominatedEntry?.RemoteCandidate.DestinationEndPoint;
+    internal IPEndPoint? SelectedRemote=>peer?.GetRtpChannel().NominatedEntry?.RemoteCandidate.DestinationEndPoint;
     internal bool Relayed {
         get{
-            var pair=peer.GetRtpChannel().NominatedEntry;
+            if(quicPath!=null)return quicPath.Relayed;
+            var pair=peer?.GetRtpChannel().NominatedEntry;
             return pair!=null&&(pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay);
         }
     }
     internal string IcePathCode {
         get {
+            if(quicPath!=null)return !quicPath.Relayed?"udp-direct":quicPath.TurnTcp?"turn-tcp":"turn-udp";
             var pair=peer?.GetRtpChannel()?.NominatedEntry;
             if(pair==null)return "unknown";
             bool relayed=pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay;
@@ -180,7 +198,8 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     }
     internal string PathLabel {
         get {
-            var pair=peer.GetRtpChannel().NominatedEntry;
+            if(quicPath!=null)return (options.ReverseRelay?"反向信令":"直接信令")+" · "+quicPath.Label;
+            var pair=peer?.GetRtpChannel().NominatedEntry;
             string route=pair==null?"待确认":pair.LocalCandidate.type==RTCIceCandidateType.relay||pair.RemoteCandidate.type==RTCIceCandidateType.relay?"TURN 中转"+transport:"UDP 直达";
             return (options.ReverseRelay?"反向信令":"直接信令")+" · "+route;
         }
@@ -222,8 +241,8 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         ClientWebSocket? createdSignal=null;
         try {
             if(options.ReverseRelay && options.Relay==null)throw new ArgumentException("反向连接需要 Relay 目录地址");
-            if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!="/original" || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
-            signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,"/original",options.GatewayFingerprint,options.Certificate);
+            if(options.Gateway.Scheme!="wss" || options.Gateway.AbsolutePath!=plan.GatewayPath || options.Gateway.Query.Length!=0 || options.Gateway.Fragment.Length!=0 || options.Gateway.UserInfo.Length!=0)throw new ArgumentException("原协议网关地址无效");
+            signal=createdSignal=options.ReverseRelay?new ClientWebSocket():RelayDirectoryClient.CreateSocket(options.Gateway,plan.GatewayPath,options.GatewayFingerprint,options.Certificate);
             // 局域网仅转发使用固定 IP，不能因系统代理设置将内层连接送到局域网外。
             if(!plan.ProxyOriginal && !options.ReverseRelay)signal.Options.Proxy=null;
             if(plan.ProxyOriginal) {
@@ -281,9 +300,9 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     };
     private int IceWaitSeconds=>DirectOnlyRetry?7:NextAttempt.HasValue?6:14;
 
-    // ICE 选通后还要做 DTLS 与通道握手，期间 peer 可能尚未进入 connected。
+    // ICE 选通后还要做 DTLS/QUIC 与通道握手，期间 peer 可能尚未进入 connected。
     // 记住曾经连通过的事实，不能把后续故障、认证拒绝或已交付会话当成打洞失败。
-    private bool WaitingForIce=>answered.Task.IsCompletedSuccessfully&&Volatile.Read(ref iceConnected)==0&&
+    private bool WaitingForIce=>(answered.Task.IsCompletedSuccessfully || quicMode)&&Volatile.Read(ref iceConnected)==0&&
         !connected.Task.IsCompletedSuccessfully;
     private bool NegotiatingIce=>Volatile.Read(ref phase)==0&&!stop.IsCancellationRequested&&WaitingForIce;
 
@@ -347,13 +366,13 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                     Fail(new IOException("UDP 聚合连接已断开"));break;
             }
         };
-        peer.ondatachannel+=RegisterChannel;
+        peer.ondatachannel+=dc=>RegisterChannel(new SipsorceryTunnelChannel(dc));
     }
 
     private void ReportStage(string name)
     {
         stage=name;
-        options.Progress?.Invoke("原协议聚合 · "+name);
+        options.Progress?.Invoke(plan.SessionName+" · "+name);
     }
 
     private async Task StartAsync()
@@ -364,7 +383,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         catch(OperationCanceledException)when(startupFailure!=null){throw startupFailure;}
         catch(Exception error)when(!stop.IsCancellationRequested&&deadline.IsCancellationRequested&&
             error is OperationCanceledException or WebSocketException or IOException){
-            throw new TimeoutException("原协议聚合"+stage+"超时");
+            throw new TimeoutException(plan.SessionName+stage+"超时");
         }
     }
 
@@ -410,14 +429,18 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
             }
         }
         ReportStage(attempt switch {Attempt.Turn=>"准备 UDP 中转",Attempt.Tcp=>"准备 TCP 中转",_=>"准备直达媒体"});
-        await PreparePeerAsync(cancel);
-        ReportStage("生成信令");
-        await peer.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true}).WaitAsync(cancel);
-        var offer=peer.createOffer();await peer.setLocalDescription(offer).WaitAsync(cancel);
         bool usePlugin=plan.ProxyOriginal && pluginChannelSupported;
         bool useForward=options.EnableForward && portForwardSupported;
+        if(quicTunnelSupported && plan.SupportsQuic && OfficePeer.Installed) {
+            await NegotiateQuicAsync(usePlugin,useForward,cancel);
+            return;
+        }
+        await PreparePeerAsync(cancel);
+        ReportStage("生成信令");
+        await peer!.createDataChannel("Bootstrap",new RTCDataChannelInit{ordered=true}).WaitAsync(cancel);
+        var offer=peer.createOffer();await peer.setLocalDescription(offer).WaitAsync(cancel);
         if(useForward)plan.OpenForward(stop.Token);
-        await SendSignal(plan.Offer(id,offer.toJSON(),attempt!=Attempt.Direct,usePlugin),cancel);
+        await SendSignal(plan.Offer(id,offer.toJSON(),attempt!=Attempt.Direct,usePlugin,null,attempt==Attempt.Tcp),cancel);
         tasks.Add(Observe("网关信令",SignalLoop));tasks.Add(Observe("候选发送",IceLoop));
         if(plan.ProxyOriginal) {
             tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
@@ -442,7 +465,79 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
             await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
             await plan.WaitReadyAsync(ReportStage,cancel);
         } catch(TimeoutException error) when(error is not IceFailure&&startupFailure==null){
-            throw new TimeoutException("原协议聚合"+stage+"超时");
+            throw new TimeoutException(plan.SessionName+stage+"超时");
+        }
+    }
+
+    /// <summary>双栈 IPv4+IPv6 OfficeTransport（pion/ice/v4 + QUIC）隧道协商路径。</summary>
+    private async Task NegotiateQuicAsync(bool usePlugin,bool useForward,CancellationToken cancel)
+    {
+        quicMode=true;
+        RTCIceServer? turn=null;
+        if(attempt!=Attempt.Direct) {
+            turn=await RelayTurnClient.RequestAsync(options.Relay!,options.RelayFingerprint,options.Certificate,options.HostId,cancel,attempt==Attempt.Tcp,enabled=>tcpFallback=enabled);
+            transport=turn.urls.EndsWith("=tcp",StringComparison.Ordinal)?" (TCP)":" (UDP)";
+        }
+        string stun=!string.IsNullOrWhiteSpace(options.StunServer)
+            ? options.StunServer
+            : options.ReverseRelay && options.Relay!=null ? $"stun:{options.Relay.Host}:{options.Relay.Port}" : "";
+        quicPeer=new OfficePeer();
+        using var abortReg=cancel.Register(quicPeer.Abort);
+        options.Diagnostic?.Invoke($"ICE start · round={round} · route={attempt} · transport=quic · dualStack=True · stun={!string.IsNullOrEmpty(stun)}");
+        ReportStage("收集双栈候选");
+        string localCandidates;
+        try {
+            localCandidates=await quicPeer.StartTunnelGatherAsync(server:false,stun,turn,cancel);
+        } catch(OfficeIceException) when(startupFailure==null && !stop.IsCancellationRequested) {
+            throw IceError("local-failed");
+        }
+        if(useForward)plan.OpenForward(stop.Token);
+        ReportStage("发送双栈信令");
+        await SendSignal(plan.Offer(id,localCandidates,attempt!=Attempt.Direct,usePlugin,"quic",attempt==Attempt.Tcp),cancel);
+        tasks.Add(Observe("网关信令",SignalLoop));
+        try {
+            ReportStage("等待信令应答");
+            await answered.Task.WaitAsync(TimeSpan.FromSeconds(10),cancel);
+            ReportStage("双栈 ICE 与 QUIC 协商");
+            string answerJson=remoteQuicAnswer??throw new IOException("双栈隧道应答缺失");
+            try {
+                quicPath=await quicPeer.CompleteTunnelAsync(answerJson,turn,cancel);
+            } catch(OfficeIceException) when(startupFailure==null && NegotiatingIce) {
+                throw IceError("local-failed");
+            } catch(TimeoutException error) when(error is not IceFailure && startupFailure==null && NegotiatingIce) {
+                throw IceError("timeout");
+            } catch(OperationCanceledException) when(cancel.IsCancellationRequested && startupFailure==null && NegotiatingIce) {
+                throw IceError("deadline");
+            }
+            if(attempt!=Attempt.Direct && !quicPath.Relayed)throw new IOException("未选中所需的 TURN 中转，已停止连接");
+            Interlocked.Exchange(ref iceConnected,1);
+            connected.TrySetResult();
+            options.Diagnostic?.Invoke($"ICE 最终路径 · {PathLabel} · path={IcePathCode}");
+
+            quicMux=new QuicTunnelMux(quicPeer,stop.Token,err=>Fail(err));
+            RegisterChannel(quicMux.OpenChannel("Discovery"));
+            if(plan.ProxyOriginal) {
+                foreach(string name in CoreTcpChannels)RegisterChannel(quicMux.OpenChannel(name));
+                if(usePlugin)RegisterChannel(quicMux.OpenChannel("Plugin"));
+            }
+            if(useForward) {
+                plan.Register(quicMux.OpenChannel("ForwardTcp"));
+                plan.Register(quicMux.OpenChannel("ForwardUdp"));
+            }
+            tasks.Add(Observe("QUIC 接收",()=>quicMux.RunReadLoopAsync()));
+            if(plan.ProxyOriginal) {
+                tasks.Add(Observe("发现发送",DiscoverySend));tasks.Add(Observe("发现接收",DiscoveryReceive));
+                foreach(string name in CoreTcpChannels)tasks.Add(Observe(name,()=>RunTcp(streams[name])));
+                if(usePlugin)tasks.Add(RunPluginTcp(streams["Plugin"]));
+            }
+            if(rttProbeSupported)tasks.Add(Observe("隧道测速",ProbeRttLoop));
+            if(options.Diagnostic!=null)tasks.Add(Observe("五通道摘要",DiagnosticSummaryLoop));
+
+            ReportStage("等待发现通道");
+            await streams["Discovery"].Ready.Task.WaitAsync(TimeSpan.FromSeconds(6),cancel);
+            await plan.WaitReadyAsync(ReportStage,cancel);
+        } catch(TimeoutException error) when(error is not IceFailure && startupFailure==null) {
+            throw new TimeoutException(plan.SessionName+stage+"超时");
         }
     }
 
@@ -459,21 +554,22 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         pluginChannelSupported=root.TryGetProperty("pluginChannel",out var plug) && plug.ValueKind==JsonValueKind.True;
         portForwardSupported=root.TryGetProperty("portForward",out var pf) && pf.ValueKind==JsonValueKind.True;
         forwardOnlySupported=root.TryGetProperty("forwardOnly",out var fo) && fo.ValueKind==JsonValueKind.True;
+        quicTunnelSupported=root.TryGetProperty("quicTunnel",out var qt) && qt.ValueKind==JsonValueKind.True;
         plan.Validate(root,attempt!=Attempt.Direct);
     }
 
-    private void RegisterChannel(RTCDataChannel channel)
+    private void RegisterChannel(ITunnelChannel channel)
     {
         if(stop.IsCancellationRequested)return;
-        TuneSctpLowLatency();
+        if(peer!=null)TuneSctpLowLatency();
         if(plan.Register(channel))return;
-        if(!streams.TryGetValue(channel.label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
-        Volatile.Write(ref state.DcId,channel.id.HasValue?(int)channel.id.Value:-1);
-        options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name} · dcId={channel.id} · port={state.LocalPort}");
+        if(!streams.TryGetValue(channel.Label,out var state) || Interlocked.Exchange(ref state.Seen,1)!=0){Fail(new IOException("原协议聚合通道无效"));return;}
+        Volatile.Write(ref state.DcId,channel.ChannelId);
+        options.Diagnostic?.Invoke($"DataChannel 注册 · {state.Name} · dcId={channel.ChannelId} · port={state.LocalPort}");
         bool isPlugin=state.Name=="Plugin";
-        channel.onmessage+=(_,protocol,bytes)=>{
+        channel.MessageReceived+=bytes=>{
             if(stop.IsCancellationRequested)return;
-            if(protocol!=DataChannelPayloadProtocols.WebRTC_Binary || bytes.Length<1 || bytes.Length>MaxChunk+1){
+            if(bytes.Length<1 || bytes.Length>MaxChunk+1){
                 if(isPlugin){ClosePluginOnly(state);return;}
                 Fail(new IOException("原协议聚合消息无效"));return;
             }
@@ -491,19 +587,19 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                     if(isPlugin){ClosePluginOnly(state);return;}
                     Fail(new IOException("原协议通道重复就绪"));return;
                 }
-                options.Diagnostic?.Invoke($"DataChannel READY · {state.Name} · dcId={channel.id} · at={nowMs} ms");
+                options.Diagnostic?.Invoke($"DataChannel READY · {state.Name} · dcId={channel.ChannelId} · at={nowMs} ms");
                 return;
             }
             if(Interlocked.CompareExchange(ref state.FirstDataBytes,bytes.Length,-1)==-1)
-                options.Diagnostic?.Invoke($"通道首数据包 · {state.Name} · dcId={channel.id} · bytes={bytes.Length} · frameType={bytes[0]} · at={nowMs} ms");
+                options.Diagnostic?.Invoke($"通道首数据包 · {state.Name} · dcId={channel.ChannelId} · bytes={bytes.Length} · frameType={bytes[0]} · at={nowMs} ms");
             // Discovery 通道 9 字节 Pong（type=5）直接用单调时钟计算真实隧道 RTT，不进入发现 UDP 队列。
-            if(channel.label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
+            if(channel.Label=="Discovery" && state.Ready.Task.IsCompletedSuccessfully && bytes.Length==9 && bytes[0]==5){
                 long sent=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(1,8));
                 double ms=(System.Diagnostics.Stopwatch.GetTimestamp()-sent)*1000d/System.Diagnostics.Stopwatch.Frequency;
                 if(ms is >=0 and <=60000)Interlocked.Exchange(ref tunnelRttMs,(long)Math.Round(ms));
                 return;
             }
-            if(channel.label=="Video" && bytes[0]==0 && bytes.Length>1 && state.Ready.Task.IsCompletedSuccessfully)
+            if(channel.Label=="Video" && bytes[0]==0 && bytes.Length>1 && state.Ready.Task.IsCompletedSuccessfully)
             {
                 long total=Interlocked.Add(ref videoPayloadBytes,bytes.Length-1);
                 long mark=Volatile.Read(ref videoDiagnosticMark);
@@ -540,7 +636,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
             }
             Fail(new IOException($"原协议 {state.Name} 通道积压"));
         };
-        channel.onclose+=()=>{
+        channel.Closed+=()=>{
             if(isPlugin){ClosePluginOnly(state);return;}
             if(!stop.IsCancellationRequested)Fail(new IOException("原协议聚合通道已关闭"));
         };
@@ -621,12 +717,12 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         var channel=await state.Channel.Task.WaitAsync(cancel);await state.Sending.WaitAsync(cancel);
         try {
             long deadline=Environment.TickCount64+20000;
-            while(channel.bufferedAmount>262144) {
+            while(channel.BufferedAmount>262144) {
                 if(Environment.TickCount64>=deadline)throw new TimeoutException("辅助插件通道发送积压");
                 await Task.Delay(1,cancel);
             }
-            if(channel.readyState!=RTCDataChannelState.open)throw new IOException("辅助插件通道已关闭");
-            channel.send(frame,0,frame.Length);
+            if(!channel.IsOpen)throw new IOException("辅助插件通道已关闭");
+            channel.Send(frame);
             Interlocked.Increment(ref state.TxPkts);
             Interlocked.Add(ref state.TxBytes,frame.Length);
         } finally { state.Sending.Release(); }
@@ -756,10 +852,10 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         }
     }
 
-    private static async Task WaitOpen(RTCDataChannel channel,CancellationToken cancel)
+    private static async Task WaitOpen(ITunnelChannel channel,CancellationToken cancel)
     {
         long deadline=Environment.TickCount64+15000;
-        while(channel.readyState!=RTCDataChannelState.open){if(Environment.TickCount64>=deadline)throw new TimeoutException("原协议通道未打开");await Task.Delay(10,cancel);}
+        while(!channel.IsOpen){if(Environment.TickCount64>=deadline)throw new TimeoutException("原协议通道未打开");await Task.Delay(10,cancel);}
     }
 
     private async Task SendChannel(StreamState state,byte[] frame)
@@ -768,7 +864,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         try {
             long deadline=Environment.TickCount64+10000;
             // 出站水位收紧回 256 KiB（保留 10 秒超时与 1 ms 轮询），兼顾低延迟与外网抗抖动。
-            while(channel.bufferedAmount>262144)
+            while(channel.BufferedAmount>262144)
             {
                 if(Environment.TickCount64>=deadline)
                 {
@@ -782,8 +878,8 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                 }
                 await Task.Delay(1,stop.Token);
             }
-            if(channel.readyState!=RTCDataChannelState.open)throw new IOException("原协议通道已关闭");
-            channel.send(frame,0,frame.Length);
+            if(!channel.IsOpen)throw new IOException("原协议通道已关闭");
+            channel.Send(frame);
             Interlocked.Increment(ref state.TxPkts);
             Interlocked.Add(ref state.TxBytes,frame.Length);
         } finally {state.Sending.Release();}
@@ -859,13 +955,20 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
                     await SendSignal(new{type="gateway.renewed",id,token=grant},stop.Token);
                     options.Diagnostic?.Invoke("已响应网关续验");break;
                 case "rtc.answer":
-                    if(answered.Task.IsCompleted || !RTCSessionDescriptionInit.TryParse(root.GetProperty("data").GetString(),out var remote) || remote.type!=RTCSdpType.answer || peer.setRemoteDescription(remote)!=SetDescriptionResultEnum.OK)throw new IOException("原协议聚合协商失败");
+                    if(quicMode){
+                        if(answered.Task.IsCompleted)throw new IOException("原协议聚合协商失败");
+                        string ansData=root.GetProperty("data").GetString()??"";
+                        if(string.IsNullOrWhiteSpace(ansData))throw new IOException("原协议聚合协商失败");
+                        remoteQuicAnswer=ansData;answeredAt=Environment.TickCount64;answered.TrySetResult();break;
+                    }
+                    if(answered.Task.IsCompleted || !RTCSessionDescriptionInit.TryParse(root.GetProperty("data").GetString(),out var remote) || remote.type!=RTCSdpType.answer || peer!.setRemoteDescription(remote)!=SetDescriptionResultEnum.OK)throw new IOException("原协议聚合协商失败");
                     foreach(var ice in remoteIce)peer.addIceCandidate(ice);
                     remoteIce.Clear();answeredAt=Environment.TickCount64;answered.TrySetResult();break;
                 case "rtc.ice":
+                    if(quicMode)break;
                     var candidate=JsonSerializer.Deserialize<RTCIceCandidateInit>(root.GetProperty("data").GetString()!,Json)??throw new IOException("原协议 ICE 数据无效");
                     options.Diagnostic?.Invoke("远端候选 "+CandidateKind(candidate.candidate));
-                    if(answered.Task.IsCompletedSuccessfully)peer.addIceCandidate(candidate);else {if(remoteIce.Count>=128)throw new IOException("原协议 ICE 候选过多");remoteIce.Add(candidate);}break;
+                    if(answered.Task.IsCompletedSuccessfully)peer!.addIceCandidate(candidate);else {if(remoteIce.Count>=128)throw new IOException("原协议 ICE 候选过多");remoteIce.Add(candidate);}break;
                 case "rtc.state":
                     // 远端字段只能写入已知状态，不能将任意响应拼接进诊断日志。
                     if(root.TryGetProperty("data",out var state)&&state.ValueKind==JsonValueKind.String&&
@@ -942,11 +1045,13 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
     private void CloseTransport()
     {
         if(Interlocked.Exchange(ref transportClosed,1)!=0)return;
-        if(Interlocked.Exchange(ref finalSummaryLogged,1)==0 && peer!=null && (connected.Task.IsCompletedSuccessfully || streams.Values.Any(s=>Volatile.Read(ref s.Seen)!=0)))
+        if(Interlocked.Exchange(ref finalSummaryLogged,1)==0 && (peer!=null || quicPeer!=null) && (connected.Task.IsCompletedSuccessfully || streams.Values.Any(s=>Volatile.Read(ref s.Seen)!=0)))
             EmitChannelSummary("final");
         try{plan.Dispose();}catch(Exception){}
         try{signal.Abort();}catch(Exception){}
         try{reverseStream?.Dispose();reverseHttp?.Dispose();}catch(Exception){}
+        try{quicMux?.CloseAll();}catch(Exception){}
+        try{quicPeer?.Abort();}catch(Exception){}
         try{peer?.Close("client_stopped");}catch(Exception){}
         discovery?.Dispose();
         foreach(var state in streams.Values){
@@ -960,6 +1065,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
         stop.Cancel();CloseTransport();
         try{await Task.WhenAll(tasks);}catch(Exception){}
+        if(quicPeer!=null)try{await quicPeer.DisposeAsync();}catch(Exception){}
         peer?.Dispose();signal.Dispose();stop.Dispose();
     }
 
@@ -971,7 +1077,7 @@ internal sealed partial class OriginalTunnelClient : IAsyncDisposable
         internal readonly object Gate=new();
         internal TcpClient? Client;
         internal CancellationTokenSource? PluginCancel;
-        internal readonly TaskCompletionSource<RTCDataChannel> Channel=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<ITunnelChannel> Channel=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Ready=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Channel<byte[]> Inbound=System.Threading.Channels.Channel.CreateBounded<byte[]>(new BoundedChannelOptions(QueueCapacity(name)){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         internal readonly SemaphoreSlim Sending=new(1,1);

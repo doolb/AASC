@@ -1,5 +1,8 @@
 # 实现索引
 
+- [指定目标授权、会话与原流转发](spec/native-targets.md)
+
+- [Wintab 远程数位板转发伪代码（已实现）](spec/wintab-pen.md)
 - [办公色度与兼容协商](spec/office-yuv.md)
 - [已授权会话的本地地址提示](spec/lan-device-hint.md)
 

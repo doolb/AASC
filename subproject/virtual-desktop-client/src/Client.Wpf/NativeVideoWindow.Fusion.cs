@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using VirtualDesktopClient.Shared;
 
 namespace VirtualDesktopClient;
@@ -14,6 +15,13 @@ public partial class NativeVideoWindow
     private TaskbarFusion? fusion;
     private bool fusionAvailable;
     private bool remoteTaskbarAvailable;
+    private bool singleWindowAvailable;
+    private bool windowMoveAvailable;
+    private string remoteHostName = "";
+    private string? activeSingleTarget;
+    private bool singleRemoteMinimized;
+    private DispatcherTimer? singleResizeTimer;
+    private bool singleSizeHooked;
     private long fusionNoticeUntil;
     private Popup? fusionPopup;
 
@@ -61,6 +69,15 @@ public partial class NativeVideoWindow
         // 只认本轮已授权窗口连接的能力。原协议使用辅助插件，不能借用其他连接的设置权限。
         remoteTaskbarAvailable = fusionAvailable && ready is { ValueKind: JsonValueKind.Object } caps &&
             ClientUi.Capability(caps, "taskbarAutoHide") && ClientUi.Permitted(caps, "settings");
+        bool allowSingleWindow = !(session is Sessions.PluginRemoteSession prs && prs.IsPublicOffice && !prs.PublicOfficeExtended);
+        singleWindowAvailable = fusionAvailable && allowSingleWindow && ready is { ValueKind: JsonValueKind.Object } singleCaps &&
+            ClientUi.Capability(singleCaps, "windowSingle");
+        windowMoveAvailable = singleWindowAvailable && ready is { ValueKind: JsonValueKind.Object } moveCaps &&
+            ClientUi.Capability(moveCaps, "windowMove");
+        remoteHostName = visible && ready is { ValueKind: JsonValueKind.Object } hostCaps &&
+            hostCaps.TryGetProperty("hostName", out JsonElement hnEl) && hnEl.ValueKind == JsonValueKind.String
+            ? (hnEl.GetString() ?? "").Trim()
+            : "";
         FusionPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (!fusionAvailable) StopFusion(false);
         else if (fusion?.Running == true && fusion.CanAutoHide != remoteTaskbarAvailable) StopFusion();
@@ -69,9 +86,11 @@ public partial class NativeVideoWindow
 
     private void StopFusion(bool release = true)
     {
+        ExitSingleWindowCrop(clearHostCrop: false);
         fusion?.Stop(release);
         fusion = null;
         FusionToggle.IsChecked = false;
+        if (SingleWindowToggle != null) SingleWindowToggle.IsChecked = false;
         ClearFusionFeedback();
         RenderFusion("");
     }
@@ -111,6 +130,14 @@ public partial class NativeVideoWindow
         RemoteTaskbarPanel.Visibility = running && remoteTaskbarAvailable ? Visibility.Visible : Visibility.Collapsed;
         RemoteTaskbarToggle.IsChecked = running && fusion?.AutoHide == true;
         RemoteTaskbarNotice.Text = running ? fusion!.TaskbarNotice : "";
+        bool canSingle = running && singleWindowAvailable && playback != null;
+        if (SingleWindowPanel != null) SingleWindowPanel.Visibility = canSingle ? Visibility.Visible : Visibility.Collapsed;
+        if (SingleWindowToggle != null) SingleWindowToggle.IsChecked = canSingle && fusion?.SingleWindowMode == true;
+        if (SinglePixelExactToggle != null)
+        {
+            SinglePixelExactToggle.Visibility = canSingle && fusion?.SingleWindowMode == true ? Visibility.Visible : Visibility.Collapsed;
+            SinglePixelExactToggle.IsChecked = singlePixelExact;
+        }
         FusionRestore.Visibility = hidden > 0 ? Visibility.Visible : Visibility.Collapsed;
         // 读取中的文案与清单状态共用同一处，返回清单后立即替换，不占用切换结果提示。
         FusionNotice.Text = fusion switch
@@ -148,6 +175,14 @@ public partial class NativeVideoWindow
         fusionPopup.IsOpen = true;
     }
 
+    private string ResolveFusionPrefix()
+    {
+        string name = !string.IsNullOrWhiteSpace(activePublicHost)
+            ? activePublicHost
+            : !string.IsNullOrWhiteSpace(remoteHostName) ? remoteHostName : "";
+        return TaskbarEntry.FormatPrefix(name);
+    }
+
     private void FusionClick(object sender, RoutedEventArgs e)
     {
         if (FusionToggle.IsChecked != true || !FusionReady || session == null)
@@ -158,12 +193,226 @@ public partial class NativeVideoWindow
         if (fusion?.Running == true) return;
         // 捕获这一轮已认证连接的方法。异步操作完成时即使主窗口已重连，也不能发往新宿主。
         Func<object, Task> send = session.Direct ? auxPlugin!.SendAsync : session.SendAsync;
+        EnsureSingleResizeHook();
         fusion = new TaskbarFusion(send, PrepareFusionPlayer, FocusFusionPlayer, RenderFusion)
         {
             PlayerInFront = FusionPlayerInFront,
-            CanAutoHide = remoteTaskbarAvailable
+            CanAutoHide = remoteTaskbarAvailable,
+            CanSingleWindow = singleWindowAvailable && playback != null,
+            TitlePrefix = ResolveFusionPrefix(),
+            OnSingleWindowOpen = SelectSingleWindowInMainPlayer,
+            OnSingleWindowUpdated = UpdateSingleWindowInMainPlayer,
+            OnSingleWindowRemoved = RemoveSingleWindowInMainPlayer,
+            OnSingleWindowMoveStart = HandleSingleWindowRemoteMoveStart,
+            OnSingleWindowCursor = HandleSingleWindowCursor
         };
         fusion.Start();
+    }
+
+    private void EnsureSingleResizeHook()
+    {
+        if (singleSizeHooked) return;
+        singleSizeHooked = true;
+        singleResizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        singleResizeTimer.Tick += (_, _) =>
+        {
+            singleResizeTimer.Stop();
+            SyncMainWindowSizeToRemote();
+        };
+        VideoContainer.SizeChanged += (_, _) =>
+        {
+            // 小窗模式在 WM_EXITSIZEMOVE 结束时统一同步；同步远端尺寸期间不反向回发 window.resize。
+            if (applyingRemoteBounds || movingSmallWindow || SmallWindow ||
+                fusion?.SingleWindowMode != true || activeSingleTarget == null || playback == null ||
+                WindowState == WindowState.Minimized) return;
+            singleResizeTimer?.Stop();
+            singleResizeTimer?.Start();
+        };
+        // 监听本机窗口从最小化还原，若远端目标仍处于最小化则自动补发非最大化激活以同步还原远端窗口。
+        StateChanged += (_, _) =>
+        {
+            if (WindowState != WindowState.Minimized && SingleWindowSmallActive &&
+                singleRemoteMinimized && activeSingleTarget != null)
+            {
+                singleRemoteMinimized = false;
+                fusion?.RestoreSingleWindow(activeSingleTarget);
+            }
+        };
+    }
+
+    private void SyncMainWindowSizeToRemote()
+    {
+        if (applyingRemoteBounds || movingSmallWindow ||
+            fusion?.SingleWindowMode != true || activeSingleTarget == null || playback == null ||
+            WindowState == WindowState.Minimized || video.VideoHandle == 0) return;
+        GetClientRect(video.VideoHandle, out Vortice.RawRect rect);
+        int physW = rect.Right - rect.Left;
+        int physH = rect.Bottom - rect.Top;
+        if (physW < SingleWindowGeometry.MinWindowWidth || physH < SingleWindowGeometry.MinWindowHeight) return;
+        if (playback.OfficeCrop is { } existing &&
+            Math.Abs(existing.Width - physW) <= 12 && Math.Abs(existing.Height - physH) <= 12) return;
+        fusion.ResizeSingleWindow(activeSingleTarget, physW, physH);
+    }
+
+    private void EnterSingleSmallWindowIfNeeded(OfficeCropRect bounds, OfficeCropRect? mainBounds = null)
+    {
+        if (bounds.Empty || playback == null || fusion?.SingleWindowMode != true) return;
+        if (enhancementView != null || mappingPanel?.IsEditing == true) return;
+        if (!SmallWindow)
+        {
+            if (singleUserRestoredSmall) return;
+            EnterSmallWindow(playback.Width, playback.Height, autoSingleWindow: true, initialBounds: bounds, initialMainBounds: mainBounds);
+            return;
+        }
+        ApplySingleWindowBoundsToLocal(bounds, mainBounds);
+    }
+
+    private void SingleWindowClick(object sender, RoutedEventArgs e)
+    {
+        if (!FusionReady || fusion?.Running != true || !singleWindowAvailable || playback == null)
+        {
+            ExitSingleWindowCrop(clearHostCrop: true);
+            RenderFusion("");
+            return;
+        }
+        bool enabled = SingleWindowToggle.IsChecked == true;
+        fusion.SingleWindowMode = enabled;
+        singleUserRestoredSmall = false;
+        if (!enabled)
+        {
+            fusion.CancelPendingForegroundSingle();
+            ExitSingleWindowCrop(clearHostCrop: true);
+            RenderFusion("已恢复整屏显示");
+            return;
+        }
+        if (fusion.SelectForegroundForSingleWindow())
+            RenderFusion("已进入当前前台应用单窗口小窗模式");
+        else
+            RenderFusion("已开启单窗口显示，正在定位远程当前前台应用…");
+    }
+
+    private void SinglePixelExactClick(object sender, RoutedEventArgs e)
+    {
+        singlePixelExact = SinglePixelExactToggle?.IsChecked != false;
+        if (SingleWindowSmallActive && playback?.OfficeCrop is { Empty: false } crop)
+        {
+            lastAppliedUnionBounds = null;
+            lastAppliedMainBounds = null;
+            ApplySingleWindowBoundsToLocal(crop);
+        }
+    }
+
+    private void SelectSingleWindowInMainPlayer(string targetId, string? group, string title, ImageSource? icon, OfficeCropRect? bounds, OfficeCropRect? mainBounds, int desktopW, int desktopH)
+    {
+        if (playback == null || fusion?.SingleWindowMode != true) return;
+        bool switched = activeSingleTarget != targetId;
+        // 切换目标前先恢复上一个应用的任务栏占位入口（此时主窗口仍在旧进程组中），
+        // 锚定旧槽位顺序，避免旧应用图标离开原位跳到任务栏最右侧。
+        if (switched && activeSingleTarget != null)
+            fusion.SuppressActiveEntry(null);
+        activeSingleTarget = targetId;
+        singleRemoteMinimized = false;
+        singleUserRestoredSmall = false;
+        if (switched) { lastAppliedUnionBounds = null; lastAppliedMainBounds = null; }
+        ClearPendingTitleDrag();
+        singleResizeTimer?.Stop();
+        if (bounds is { Empty: false } validBounds)
+        {
+            playback.SetOfficeCrop(validBounds, desktopW, desktopH);
+            EnterSingleSmallWindowIfNeeded(validBounds, mainBounds);
+            if (SingleWindowSmallActive && WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+        }
+        string displayTitle = fusion.TitlePrefix + title;
+        bool taskbarSynced = SyncSingleWindowIdentity(displayTitle, icon, TaskbarIdentity.BuildAppId(targetId, group));
+        // 仅在主窗口已成功合并到目标进程的任务栏图标槽位后，才收起重复的占位入口。
+        fusion.SuppressActiveEntry(taskbarSynced ? targetId : null);
+        if (WorkspaceTarget != null && WorkspaceTargetBadge != null)
+        {
+            WorkspaceTarget.Text = displayTitle;
+            WorkspaceTargetBadge.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void UpdateSingleWindowInMainPlayer(string targetId, string? group, string title, ImageSource? icon, OfficeCropRect? bounds, OfficeCropRect? mainBounds, int desktopW, int desktopH, bool minimized)
+    {
+        if (activeSingleTarget != targetId || playback == null || fusion?.SingleWindowMode != true) return;
+        // 远端窗口被用户点击最小化按钮时，本机单窗口同步最小化，保持与本地窗口一致的交互体验。
+        bool becameMinimized = minimized && !singleRemoteMinimized;
+        singleRemoteMinimized = minimized;
+        if (becameMinimized && SingleWindowSmallActive && WindowState != WindowState.Minimized)
+        {
+            WindowState = WindowState.Minimized;
+            return;
+        }
+        if (!minimized && bounds is { Empty: false } validBounds)
+        {
+            playback.SetOfficeCrop(validBounds, desktopW, desktopH);
+            EnterSingleSmallWindowIfNeeded(validBounds, mainBounds);
+        }
+        string displayTitle = fusion.TitlePrefix + title;
+        bool taskbarSynced = SyncSingleWindowIdentity(displayTitle, icon, TaskbarIdentity.BuildAppId(targetId, group));
+        fusion.SuppressActiveEntry(taskbarSynced ? targetId : null);
+        if (WorkspaceTarget != null) WorkspaceTarget.Text = displayTitle;
+    }
+
+    private void HandleSingleWindowCursor(string targetId, int cursorId)
+    {
+        if (!SingleWindowSmallActive || activeSingleTarget != targetId) return;
+        video.SetRemoteCursor(cursorId);
+    }
+
+    private void HandleSingleWindowRemoteMoveStart(string targetId)
+    {
+        // 仅当宿主确认当前聚焦窗口触发真实标题栏拖动且本机鼠标左键仍处于按下状态时，无缝转交本机窗口移动。
+        if (!SingleWindowSmallActive || activeSingleTarget != targetId || movingSmallWindow || !IsLocalLeftButtonPressed)
+            return;
+        ClearPendingTitleDrag();
+        left = false;
+        Button(1, false);
+        Dispatcher.BeginInvoke(BeginTitleBarDragMove);
+    }
+
+    private void RemoveSingleWindowInMainPlayer(string targetId)
+    {
+        if (activeSingleTarget != targetId) return;
+        // 方案 B：远程应用关闭后绝不突然展开整屏桌面，清理已关闭窗口状态并最小化本机小窗，
+        // 等用户点击任务栏其他远程应用图标时直接弹出对应小窗。
+        singleResizeTimer?.Stop();
+        ClearPendingTitleDrag();
+        video.SetRemoteCursor(0);
+        fusion?.SuppressActiveEntry(null);
+        activeSingleTarget = null;
+        singleRemoteMinimized = false;
+        lastAppliedUnionBounds = null;
+        lastAppliedMainBounds = null;
+        playback?.SetOfficeCrop(null);
+        fusion?.ClearCrop();
+        ClearSingleWindowTaskbarIdentity();
+        if (previousWindow != null)
+        {
+            Title = previousWindow.Title;
+            Icon = previousWindow.Icon;
+        }
+        if (SingleWindowSmallActive && WindowState != WindowState.Minimized)
+            WindowState = WindowState.Minimized;
+        RenderFusion("当前远程窗口已关闭，已最小化隐藏，点击任务栏其他远程应用即可打开");
+    }
+
+    private void ExitSingleWindowCrop(bool clearHostCrop)
+    {
+        singleResizeTimer?.Stop();
+        ClearPendingTitleDrag();
+        video.SetRemoteCursor(0);
+        fusion?.SuppressActiveEntry(null);
+        activeSingleTarget = null;
+        singleRemoteMinimized = false;
+        singleUserRestoredSmall = false;
+        lastAppliedUnionBounds = null;
+        lastAppliedMainBounds = null;
+        playback?.SetOfficeCrop(null);
+        if (clearHostCrop) fusion?.ClearCrop();
+        if (singleEnteredSmallWindow && SmallWindow) RestoreWindow();
     }
 
     private void RemoteTaskbarClick(object sender, RoutedEventArgs e)

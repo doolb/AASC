@@ -172,6 +172,159 @@ internal static partial class VirtualMonitorChecks
         services.Dispose();
         bool closed=false;try { services.GetVirtualMonitorState(); } catch(ObjectDisposedException) { closed=true; }
         check(closed,"插件代理撤销后不可继续控制显示");
+
+        await RunDisplayResolutionChecksAsync(check);
+    }
+
+    private sealed class FakeResolutionBackend : IDisplayResolutionBackend
+    {
+        public bool Supported => true;
+        internal string Device = @"\\.\DISPLAY1";
+        internal DisplayModeInfo Current = new(1920, 1080, 60);
+        internal DisplayModeInfo[] Modes = [new(1280, 720, 60), new(1920, 1080, 60), new(2560, 1440, 60), new(2560, 1440, 144)];
+        internal Dictionary<string, DisplayModeInfo[]> ExtraModes = new();
+        internal int ApplyCount;
+        internal List<string> PrimarySwitches = new();
+
+        public bool TryReadPrimary(out string deviceName, out DisplayModeInfo current, out DisplayModeInfo[] modes)
+        {
+            deviceName = Device;
+            current = Current;
+            modes = Modes;
+            return true;
+        }
+        public DisplayModeInfo[] EnumerateModes(string deviceName) =>
+            deviceName == Device ? Modes : (ExtraModes.TryGetValue(deviceName, out var list) ? list : Array.Empty<DisplayModeInfo>());
+        public bool ApplyDynamicMode(string deviceName, DisplayModeInfo target, out DisplayModeInfo actual)
+        {
+            actual = default;
+            if (deviceName != Device || !Modes.Any(m => m.Width == target.Width && m.Height == target.Height)) return false;
+            Current = target;
+            ApplyCount++;
+            actual = target;
+            return true;
+        }
+        public bool SetPrimaryDisplay(string targetDeviceName)
+        {
+            if (string.IsNullOrEmpty(targetDeviceName)) return false;
+            PrimarySwitches.Add(targetDeviceName);
+            Device = targetDeviceName;
+            return true;
+        }
+    }
+
+    /// <summary>模拟仅实现旧版 IHostVirtualMonitorServices（不含 IHostSessionDisplayServices）的宿主机 SDK。</summary>
+    private sealed class LegacyOnlyVirtualMonitorService : IHostVirtualMonitorServices
+    {
+        private readonly HostVirtualMonitors inner;
+        internal LegacyOnlyVirtualMonitorService(HostVirtualMonitors inner) => this.inner = inner;
+        public VirtualMonitorState GetVirtualMonitorState() => inner.GetVirtualMonitorState();
+        public VirtualMonitorState EnsureVirtualMonitor(int width, int height) => inner.EnsureVirtualMonitor(width, height);
+        public VirtualMonitorState AddVirtualMonitor(int width, int height) => inner.AddVirtualMonitor(width, height);
+        public VirtualMonitorState RemoveVirtualMonitor(string target) => inner.RemoveVirtualMonitor(target);
+        public VirtualMonitorState SetVirtualMonitorMode(string target, int width, int height) => inner.SetVirtualMonitorMode(target, width, height);
+    }
+
+    private static async Task RunDisplayResolutionChecksAsync(Action<bool, string> check)
+    {
+        // 1. 策略 A：主屏精确匹配、多次切换保留原始基准、并发占用拒绝及断开自动还原
+        var primaryBackend = new FakeResolutionBackend();
+        using var control = new DisplayResolutionControl(primaryBackend);
+        var s1 = new DisplayResolutionSession();
+        var s2 = new DisplayResolutionSession();
+
+        var st0 = await control.ExecuteAsync(s1, new RemoteRequest { Type = "display.resolution.status", Id = "r0" }, null, null, default);
+        check(st0.Error == null && st0.Width == 1920 && st0.Height == 1080 && st0.MaxWidth == 2560 && !st0.Active,
+            "display.resolution.status 返回主屏当前与最大支持分辨率");
+
+        var m1 = await control.ExecuteAsync(s1, new RemoteRequest { Type = "display.resolution.match", Id = "r1", Width = 2560, Height = 1440 }, null, null, default);
+        check(m1.Error == null && m1.Active && m1.Exact && m1.Source == "primary" &&
+            m1.Width == 2560 && m1.Height == 1440 && m1.OriginalWidth == 1920 && m1.OriginalHeight == 1080,
+            "策略 A 优先在主屏精确匹配目标分辨率并记录原始基准");
+
+        var busy = await control.ExecuteAsync(s2, new RemoteRequest { Type = "display.resolution.match", Id = "r2", Width = 1280, Height = 720 }, null, null, default);
+        check(busy.Error == "display_busy", "另一控制端持有分辨率覆盖时拒绝并发抢占");
+
+        var m2 = await control.ExecuteAsync(s1, new RemoteRequest { Type = "display.resolution.match", Id = "r3", Width = 1280, Height = 720 }, null, null, default);
+        check(m2.Error == null && m2.Width == 1280 && m2.Height == 720 && m2.OriginalWidth == 1920 && m2.OriginalHeight == 1080,
+            "同连接多次切换分辨率保留首次原始基准 1920x1080");
+
+        await control.RestoreAsync(s1, null, null, default);
+        check(!s1.Active && primaryBackend.Current.Width == 1920 && primaryBackend.Current.Height == 1080,
+            "会话断开自动恢复主屏原始分辨率");
+
+        var bad = await control.ExecuteAsync(s1, new RemoteRequest { Type = "display.resolution.match", Id = "r4", Width = 1921, Height = 1080 }, null, null, default);
+        check(bad.Error == "invalid_monitor_size", "拒绝奇数或非法目标分辨率");
+
+        // 2. 策略 A：小实体屏（如 61 的 1280x800）不支持 2560x1440 时自动回退原厂虚拟屏并断开回收
+        var smallPhysical = new FakeResolutionBackend
+        {
+            Current = new DisplayModeInfo(1280, 800, 60),
+            Modes = [new(1280, 800, 60), new(1024, 768, 60)]
+        };
+        var vmBackend = new FakeDisplays();
+        vmBackend.Outputs = [new VirtualMonitorOutput { Target = "physical:1", Source = @"\\.\DISPLAY1", Name = "ANX7530", Valid = true, Width = 1280, Height = 800, RefreshRate = 60 }];
+        var hostVm = new HostVirtualMonitors(vmBackend, _ => { });
+        using var vmCtrl = new VirtualMonitorControl(hostVm, () => new VirtualMonitorOptions { Mode = "manual", Width = 1920, Height = 1080 }, _ => Task.CompletedTask);
+        var sd = new SessionDisplay();
+        using var controlA = new DisplayResolutionControl(smallPhysical);
+        var sA = new DisplayResolutionSession();
+
+        var fallbackVm = await controlA.ExecuteAsync(sA, new RemoteRequest { Type = "display.resolution.match", Id = "r5", Width = 2560, Height = 1440 }, vmCtrl, sd, default);
+        check(fallbackVm.Error == null && fallbackVm.Active && fallbackVm.Source == "virtual_session" &&
+            fallbackVm.Width == 2560 && fallbackVm.Height == 1440 && sd.Active && vmBackend.Adds == 1,
+            "策略 A 在小实体屏不支持 2560x1440 时自动创建原厂会话虚拟屏");
+
+        await controlA.RestoreAsync(sA, vmCtrl, sd, default);
+        check(!sA.Active && !sd.Active && vmBackend.Removes == 1,
+            "会话断开自动回收策略 A 创建的临时虚拟屏");
+
+        // 3. 无虚拟屏时绝不把 1280x800 反向降级为 1024x768，明确报 resolution_unsupported
+        var unsupported = await controlA.ExecuteAsync(sA, new RemoteRequest { Type = "display.resolution.match", Id = "r6", Width = 2560, Height = 1440 }, null, null, default);
+        check(unsupported.Error == "resolution_unsupported" && smallPhysical.Current.Width == 1280 && smallPhysical.Current.Height == 800,
+            "无虚拟屏且主屏已达上限时不反向降级，诚实返回 resolution_unsupported");
+
+        // 4. 非标分辨率近邻匹配：同比例严格更接近时选用最佳模式
+        DisplayModeInfo? near = DisplayResolutionControl.SelectBestMode(
+            [new(1280, 720, 60), new(1920, 1080, 60), new(2560, 1440, 60)],
+            new DisplayModeInfo(1280, 720, 60), 2880, 1620, allowNearest: true, out bool isExact);
+        check(near.HasValue && !isExact && near.Value.Width == 2560 && near.Value.Height == 1440,
+            "SelectBestMode 对非标 16:9 分辨率正确选取最接近的同比例受支持模式");
+
+        // 5. 旋转屏方向解析（DM_DISPLAYORIENTATION @ offset 72, dmDisplayOrientation @ offset 84）
+        byte[] rotatedRaw = new byte[220];
+        Buffer.BlockCopy(BitConverter.GetBytes(0x00000080u), 0, rotatedRaw, 72, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(3), 0, rotatedRaw, 84, 4);
+        check(WindowsDisplayResolutionBackend.ReadOrientation(rotatedRaw) == 3,
+            "ReadOrientation 正确解析 DEVMODEW 旋转屏方向 DMDO_270");
+
+        // 6. 旧版宿主机 SDK（无 IHostSessionDisplayServices）兼容 monitor.add/remove 兜底，并按先主屏后卸载顺序安全还原
+        var legacyPhys = new FakeResolutionBackend
+        {
+            Current = new DisplayModeInfo(1280, 800, 60),
+            Modes = [new(1280, 800, 60), new(1280, 720, 60)]
+        };
+        var legacyVmBackend = new FakeDisplays();
+        legacyVmBackend.Outputs = [new VirtualMonitorOutput { Target = "physical:1", Source = @"\\.\DISPLAY1", Name = "ANX7530", Valid = true, Width = 1280, Height = 800, RefreshRate = 60 }];
+        var legacyHostVm = new HostVirtualMonitors(legacyVmBackend, _ => { });
+        using var legacyVmCtrl = new VirtualMonitorControl(new LegacyOnlyVirtualMonitorService(legacyHostVm),
+            () => new VirtualMonitorOptions { Mode = "manual", Width = 1920, Height = 1080 }, _ => Task.CompletedTask);
+        using var legacyControl = new DisplayResolutionControl(legacyPhys);
+        var legacySession = new DisplayResolutionSession();
+        var legacySd = new SessionDisplay();
+
+        var legacyMatch = await legacyControl.ExecuteAsync(legacySession,
+            new RemoteRequest { Type = "display.resolution.match", Id = "r7", Width = 1920, Height = 1080 }, legacyVmCtrl, legacySd, default);
+        check(legacyMatch.Error == null && legacyMatch.Active && legacyMatch.Source == "virtual_session" &&
+            legacyMatch.Width == 1920 && legacyMatch.Height == 1080 && legacyVmBackend.Adds == 1 &&
+            legacyPhys.PrimarySwitches.Count == 1 && legacyPhys.PrimarySwitches[0] == "owned-1",
+            "旧版 SDK 宿主自动回退 monitor.add 并将虚拟屏动态设为临时主屏");
+
+        await legacyControl.RestoreAsync(legacySession, legacyVmCtrl, legacySd, default);
+        check(!legacySession.Active && legacyVmBackend.Removes == 1 &&
+            legacyPhys.PrimarySwitches.Count == 2 && legacyPhys.PrimarySwitches[1] == @"\\.\DISPLAY1" &&
+            legacyPhys.Device == @"\\.\DISPLAY1",
+            "断开或恢复时先切回原物理主屏再移除旧版 SDK 临时虚拟屏");
     }
     private static Task Send(ClientWebSocket socket,object value,CancellationToken token) => socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(value)),WebSocketMessageType.Text,true,token);
     private static async Task<JsonElement> Read(ClientWebSocket socket,CancellationToken token)

@@ -20,6 +20,8 @@ test('包内只允许不含设备名、盘符和越界段的相对路径', () =>
         assert.throws(() => validateName(value), /不安全/);
     }
     validateName('AASC/Tools/BrowserMedia/012345abcdef/core/Client.Core.exe');
+    validateName('AASC/Tools/WintabBridge/012345abcdef/x64/wintab32.dll');
+    validateName('AASC/Tools/WintabBridge/012345abcdef/x86/wintab32.dll');
 });
 
 test('原包校验拒绝被替换的输入和目录', async t => {

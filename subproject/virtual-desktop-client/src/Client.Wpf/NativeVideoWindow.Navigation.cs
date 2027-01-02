@@ -80,7 +80,7 @@ public partial class NativeVideoWindow
     private void BackToListClick(object sender, RoutedEventArgs e) => SelectPage(pages.SessionOrigin);
     private void WorkspaceClick(object sender, RoutedEventArgs e)
     {
-        if (sessionReady) ShowWorkspace();
+        if (sessionReady || nativeSession != null) ShowWorkspace();
     }
 
     private void ManualConnectClick(object sender, RoutedEventArgs e)
@@ -138,5 +138,19 @@ public partial class NativeVideoWindow
         ForwardTab.Tag = page == ClientPage.Forward ? "current" : null;
         if (page == ClientPage.Forward && forwardAttempt == null && boundSessionPortForward == null)
             EnsureLanIdentity();
+        if (nativeSession != null)
+        {
+            nativeSession.Focus(workspace && IsActive);
+            if (workspace)
+            {
+                FocusNativeView();
+                PollNativeClipboard(nativeSession);
+            }
+            else
+            {
+                ClearNativeIme();
+                ReleaseNativeCapture();
+            }
+        }
     }
 }

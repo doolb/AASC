@@ -232,7 +232,11 @@
                 <ComboBoxItem Content="插件连接"/>
                 <ComboBoxItem Content="原协议直连"/>
                 <ComboBoxItem Content="原协议 UDP 聚合"/>
+                <ComboBoxItem Content="VNC"/>
+                <ComboBoxItem Content="RDP"/>
+                <ComboBoxItem Content="Android 手机 · scrcpy"/>
               </ComboBox>
+              <StackPanel x:Name="VdManualHostFields">
               <TextBlock Text="宿主地址"/>
               <TextBox x:Name="Address" AutomationProperties.AutomationId="address"/>
               <StackPanel x:Name="PluginFields">
@@ -302,7 +306,7 @@
               <TextBlock x:Name="ConnectionHint" Text="本机回环连接免令牌；令牌仅用于当前会话。" Foreground="{DynamicResource Color66758C}" FontSize="12"/>
               <Button x:Name="ConnectButton" Content="连接音频与控制" Style="{StaticResource Primary}" Click="ConnectClick" Margin="0,18,0,0" AutomationProperties.AutomationId="connect"/>
               <Button x:Name="LocalOfficeButton" Content="本地办公连接" Click="LocalOfficeClick" ToolTip="使用当前宿主的插件端口，连接增量桌面"/>
-              <Expander Header="局域网唤醒" Margin="0,20,0,0">
+              <Expander x:Name="WakeExpander" Header="局域网唤醒" Margin="0,20,0,0">
                 <StackPanel Margin="0,12,0,0">
                   <TextBlock Text="网卡 MAC"/>
                   <TextBox x:Name="Mac"/>
@@ -312,6 +316,117 @@
                   </WrapPanel>
                 </StackPanel>
               </Expander>
+              </StackPanel>
+              <!-- 原生协议手动连接表单：与连接方式下拉（VNC / RDP / Android 手机 · scrcpy）联动 -->
+              <StackPanel x:Name="NativeManualPanel" Visibility="Collapsed">
+                <DockPanel Margin="0,0,0,6">
+                  <Button x:Name="NativeNewButton" DockPanel.Dock="Right" Content="清空新建" Click="NativeNewClick" Padding="10,4" MinHeight="32"/>
+                  <TextBlock Text="设备名称（可选）" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBox x:Name="NativeAlias" MaxLength="80"/>
+                <TextBlock Text="连接线路"/>
+                <Grid Margin="0,5,0,10">
+                  <ComboBox x:Name="NativeRouteBox" AutomationProperties.AutomationId="nativeRoute"/>
+                  <TextBlock x:Name="NativeLegacyRoute" Visibility="Collapsed" IsHitTestVisible="False"
+                             VerticalAlignment="Center" Margin="10,0,28,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                </Grid>
+                <TextBlock x:Name="NativeHint" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,10"/>
+                <StackPanel x:Name="NativeGatewayPanel">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,10,0">
+                      <TextBlock x:Name="NativeGatewayAddressLabel" Text="网关地址"/>
+                      <TextBox x:Name="NativeGatewayAddress"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                      <TextBlock Text="端口"/>
+                      <TextBox x:Name="NativeGatewayPort" MaxLength="5"/>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel x:Name="NativePhoneTokenPanel">
+                    <TextBlock x:Name="NativePhoneTokenLabel" Text="手机连接令牌"/>
+                    <PasswordBox x:Name="NativePhoneToken"/>
+                  </StackPanel>
+                  <StackPanel x:Name="NativeCertificatePanel">
+                    <TextBlock Text="对方证书 SHA-256 指纹"/>
+                    <TextBox x:Name="NativeGatewayPin"/>
+                    <StackPanel x:Name="NativeDirectoryPanel">
+                      <TextBlock Text="公网宿主设备 ID"/>
+                      <TextBox x:Name="NativeHostId"/>
+                    </StackPanel>
+                    <TextBlock Text="本机控制端指纹 · 由机主加入授权名单" FontSize="12" Foreground="{DynamicResource Color66758C}"/>
+                    <DockPanel Margin="0,4,0,10">
+                      <Button DockPanel.Dock="Right" Content="复制" Click="NativeCopyIdentityClick" Padding="10,4" MinHeight="34"/>
+                      <TextBox x:Name="NativeIdentity" IsReadOnly="True" FontSize="12" Margin="0"/>
+                    </DockPanel>
+                    <TextBlock Text="已授权的目标"/>
+                    <DockPanel Margin="0,4,0,10">
+                      <Button DockPanel.Dock="Right" Content="读取目标" Click="NativeTargetsClick" Padding="10,4" MinHeight="34"/>
+                      <ComboBox x:Name="NativeTarget" DisplayMemberPath="Name"/>
+                    </DockPanel>
+                  </StackPanel>
+                </StackPanel>
+                <StackPanel x:Name="NativeDesktopPanel">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="104"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,10,0">
+                      <TextBlock x:Name="NativeHostLabel" Text="目标主机名或 IP"/>
+                      <TextBox x:Name="NativeHostAddress"/>
+                    </StackPanel>
+                    <StackPanel x:Name="NativePortPanel" Grid.Column="1">
+                      <TextBlock Text="TCP 端口"/>
+                      <TextBox x:Name="NativePort" MaxLength="5"/>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel x:Name="NativeVncPanel">
+                    <StackPanel x:Name="NativeVncDisplayPanel" Orientation="Horizontal" Margin="0,0,0,10">
+                      <TextBlock Text="按显示号设端口" VerticalAlignment="Center"/>
+                      <TextBox x:Name="NativeDisplayNumber" Width="64" MaxLength="5" Text="1" Margin="8,0,6,0" MinHeight="34" Padding="6,4"/>
+                      <Button Content="换算" Click="NativeConvertDisplayClick" Padding="10,4" MinHeight="34"/>
+                    </StackPanel>
+                    <TextBlock Text="VNC 安全类型"/>
+                    <ComboBox x:Name="NativeSecurity" Margin="0,5,0,12"/>
+                  </StackPanel>
+                  <StackPanel x:Name="NativeRdpPanel">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,10,0"><TextBlock Text="用户名"/><TextBox x:Name="NativeUsername"/></StackPanel>
+                      <StackPanel Grid.Column="1"><TextBlock Text="域（可选）"/><TextBox x:Name="NativeDomain"/></StackPanel>
+                    </Grid>
+                    <TextBlock Text="连接时分辨率"/>
+                    <ComboBox x:Name="NativeResolution" Margin="0,5,0,12"/>
+                    <TextBlock Text="目标证书 SHA-256（可选，留空时校验并提示确认）"/>
+                    <TextBox x:Name="NativeServerPin"/>
+                    <CheckBox x:Name="NativeNla" IsChecked="True" Content="要求网络级身份验证 NLA（取消后仅用 TLS）"/>
+                  </StackPanel>
+                  <TextBlock x:Name="NativePasswordLabel" Text="目标登录密码"/>
+                  <PasswordBox x:Name="NativeSecret" MaxLength="256"/>
+                  <CheckBox x:Name="NativeRememberPassword" Content="记住密码 · 仅保存在这台电脑"
+                            ToolTip="连接成功后使用 Windows 凭据管理器保存，取消勾选会删除本机保存的密码"/>
+                </StackPanel>
+                <StackPanel x:Name="NativePhonePanel">
+                  <DockPanel Margin="0,6,0,6">
+                    <Button DockPanel.Dock="Right" Content="读取屏幕" Click="NativeScreensClick" Padding="10,4" MinHeight="34"/>
+                    <TextBlock x:Name="NativeScreenLabel" Text="选屏与输入（可选）" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <StackPanel x:Name="NativeScreenOptions" Margin="0,4,0,8">
+                    <ComboBox x:Name="NativeScreens" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="NativeScreenInfo" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,0,0,8"/>
+                    <TextBlock Text="预览屏幕 · 仅观看"/>
+                    <ComboBox x:Name="NativePreview" Margin="0,4,0,8"/>
+                    <TextBlock Text="输入模式"/>
+                    <ComboBox x:Name="NativeMode" Margin="0,4,0,8"/>
+                    <TextBlock Text="画质"/>
+                    <ComboBox x:Name="NativeQuality" Margin="0,4,0,6"/>
+                    <CheckBox x:Name="NativePhoneAudio" Content="播放手机声音（主屏）"/>
+                  </StackPanel>
+                </StackPanel>
+                <TextBlock x:Name="NativeFormStatus" Text="密码只用于本次连接" Foreground="#345884" FontSize="12" Margin="0,4,0,10"/>
+                <WrapPanel Margin="-4,0,0,0">
+                  <Button x:Name="NativeConnectButton" Content="连接进入工作台" Style="{StaticResource Primary}" Click="NativeConnectClick" AutomationProperties.AutomationId="nativeConnect"/>
+                  <Button x:Name="NativeSaveButton" Content="收藏设备" Click="NativeSaveClick"/>
+                </WrapPanel>
+              </StackPanel>
             </StackPanel>
           </Border>
           </StackPanel>
@@ -372,15 +487,20 @@
               <StackPanel x:Name="PublicPortForwardList" Margin="0,12,0,0"/>
               <Expander x:Name="RuleEditor" Header="添加规则" Margin="0,12,0,0">
                 <StackPanel Margin="0,12,0,0">
+                  <TextBlock Text="转发方向"/>
+                  <ComboBox x:Name="PfDirectionBox" SelectedIndex="0" MinHeight="42" Margin="0,5,0,0" SelectionChanged="PfDirectionChanged">
+                    <ComboBoxItem Content="远端 → 本地（正向：本机访问远端服务）"/>
+                    <ComboBoxItem Content="本地 → 远端（反向：远端访问本机服务）"/>
+                  </ComboBox>
                   <TextBlock Text="备注（可选）"/><TextBox x:Name="PfNameBox" MaxLength="48"/>
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <StackPanel Margin="0,0,10,0"><TextBlock Text="协议"/><ComboBox x:Name="PfProtocolBox" SelectedIndex="0" MinHeight="42" Margin="0,5,0,0"><ComboBoxItem Content="TCP"/><ComboBoxItem Content="UDP"/></ComboBox></StackPanel>
-                    <StackPanel Grid.Column="1"><TextBlock Text="本地端口"/><TextBox x:Name="PfLocalPortBox" Text="18080" MaxLength="5"/></StackPanel>
+                    <StackPanel Grid.Column="1"><TextBlock x:Name="PfLocalPortLabel" Text="本地监听端口（1024–65535）"/><TextBox x:Name="PfLocalPortBox" Text="18080" MaxLength="5"/></StackPanel>
                   </Grid>
-                  <TextBlock Text="目标 IP（宿主回环或私网）"/><TextBox x:Name="PfRemoteHostBox" Text="127.0.0.1"/>
-                  <TextBlock Text="目标端口"/><TextBox x:Name="PfRemotePortBox" Text="80" MaxLength="5"/>
-                  <CheckBox x:Name="PfBindAllCheck" IsChecked="False"><TextBlock Text="允许局域网访问（默认仅本机）"/></CheckBox>
+                  <TextBlock x:Name="PfRemoteHostLabel" Text="远端目标 IP（宿主回环或私网）"/><TextBox x:Name="PfRemoteHostBox" Text="127.0.0.1"/>
+                  <TextBlock x:Name="PfRemotePortLabel" Text="远端目标端口（1–65535）"/><TextBox x:Name="PfRemotePortBox" Text="80" MaxLength="5"/>
+                  <CheckBox x:Name="PfBindAllCheck" IsChecked="False"><TextBlock x:Name="PfBindAllLabel" Text="允许局域网访问本地监听（默认仅本机）"/></CheckBox>
                   <Button Content="保存并启用" Style="{StaticResource Primary}" Click="AddPortForwardRuleClick"/>
                 </StackPanel>
               </Expander>
@@ -394,6 +514,27 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="DrawerColumn" Width="0"/></Grid.ColumnDefinitions>
         <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <Border x:Name="VideoFrame" Background="#101620" CornerRadius="14" Padding="4"><Grid><TextBlock x:Name="VideoPlaceholder" TextWrapping="Wrap" Margin="16" Text="准备好后，点击「开始视频」&#10;也可以只使用声音与控制" Foreground="#A4B2C9" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/><Border x:Name="VideoContainer" Visibility="Hidden" Background="Black"/>
+            <!-- 原生 VNC / RDP 桌面像素画布与中文输入法承载层 -->
+            <Grid x:Name="NativeDesktopLayer" Visibility="Collapsed" Background="Black" Focusable="True" ClipToBounds="True">
+              <ScrollViewer x:Name="NativeDesktopView" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Focusable="False">
+                <Image x:Name="NativeDesktopImage" Stretch="Uniform" Focusable="True" RenderOptions.BitmapScalingMode="HighQuality"/>
+              </ScrollViewer>
+              <TextBox x:Name="NativeDesktopIme" HorizontalAlignment="Left" VerticalAlignment="Top" Width="214"
+                       Background="#F8FAFC" Foreground="#16283E" Opacity="0" Padding="6,3" FontSize="15"
+                       IsHitTestVisible="False" Focusable="True" IsTabStop="False" IsUndoEnabled="False"
+                       InputMethod.IsInputMethodEnabled="True" MaxLength="4096" Panel.ZIndex="2" MinHeight="28" Margin="0"/>
+            </Grid>
+            <!-- 原生手机 scrcpy 副屏预览画中画 -->
+            <Border x:Name="NativePreviewPanel" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Width="260" Height="164" Margin="14" Background="#0A121F" CornerRadius="10"
+                    BorderBrush="#334A6B" BorderThickness="1" Panel.ZIndex="4">
+              <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <TextBlock Text="预览 · 仅观看" Foreground="#B2C9E5" FontSize="12" Margin="10,6"/>
+                <Border x:Name="NativePreviewContainer" Grid.Row="1" Background="Black" CornerRadius="0,0,9,9"/>
+              </Grid>
+            </Border>
             <DockPanel x:Name="StillPanel" Visibility="Collapsed" Background="#101620">
               <TextBlock DockPanel.Dock="Top" x:Name="StillNotice" Foreground="White" TextWrapping="Wrap" Margin="12"/>
               <Image x:Name="StillImage" Stretch="Uniform" IsHitTestVisible="False"/>
@@ -416,7 +557,58 @@
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
               <ContentControl x:Name="SideStatus" HorizontalContentAlignment="Stretch"/>
-              <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" ToolTip="画面可控制远端。拖上沿中央移动，拖边角等比缩放，双击上沿中央或按 F11 还原" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button x:Name="BackToList" Content="返回设备" Click="BackToListClick"/><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel>
+              <!-- 原生 VNC / RDP / scrcpy 工作台控制面板 -->
+              <StackPanel x:Name="NativeWorkspaceTools" Visibility="Collapsed" Margin="0,12,0,0">
+                <TextBlock x:Name="NativeSessionState" Text="正在连接" Foreground="{DynamicResource Color66758C}" FontSize="13" Margin="4,0,4,10"/>
+                <WrapPanel>
+                  <Button x:Name="NativeDisconnectButton" Content="断开" Click="NativeDisconnectClick" Background="#FFE3E1" Foreground="#A92420"/>
+                  <Button x:Name="NativePauseButton" Content="暂停输入" Click="NativePauseClick"/>
+                  <Button Content="全屏" Click="FullscreenClick" ToolTip="F11 切换全屏"/>
+                  <Button Content="小窗" Click="SmallWindowClick"/>
+                </WrapPanel>
+                <Button Content="返回设备" Click="BackToListClick" Margin="4,6,4,10"/>
+                <StackPanel x:Name="NativeDesktopControls">
+                  <WrapPanel>
+                    <Button x:Name="NativeZoomButton" Content="原始大小" Click="NativeZoomClick"/>
+                    <Button x:Name="NativeRotateButton" Content="旋转 90°" Click="NativeRotateClick"/>
+                    <Button x:Name="NativeSendKeysButton" Content="Ctrl + Alt + Del" Click="NativeKeysClick"/>
+                  </WrapPanel>
+                  <Button x:Name="NativeClipboardMode" Content="剪贴板 · 双向 ▾" Click="NativeClipboardMenuClick"
+                          ToolTip="跨窗口自动同步新复制的纯文本，可切换方向或手动收发">
+                    <Button.ContextMenu>
+                      <ContextMenu Placement="Bottom">
+                        <MenuItem Header="双向同步" Tag="3" IsChecked="True" Click="NativeClipboardDirection"/>
+                        <MenuItem Header="仅自动发送" Tag="1" Click="NativeClipboardDirection"/>
+                        <MenuItem Header="仅自动接收" Tag="2" Click="NativeClipboardDirection"/>
+                        <MenuItem Header="仅手动" Tag="0" Click="NativeClipboardDirection"/>
+                        <Separator/>
+                        <MenuItem Header="发送本地文本" Click="NativePasteClick"/>
+                        <MenuItem Header="取回远端文本" Click="NativeCopyClick"/>
+                      </ContextMenu>
+                    </Button.ContextMenu>
+                  </Button>
+                  <TextBox x:Name="NativeCertificateBox" IsReadOnly="True" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="4,8"/>
+                </StackPanel>
+                <StackPanel x:Name="NativePhoneControls" Visibility="Collapsed">
+                  <TextBlock Text="主屏幕" FontWeight="SemiBold" Margin="4,6,4,4"/>
+                  <ComboBox x:Name="NativeScreenChoice" Margin="4,0,4,8"/>
+                  <TextBlock Text="输入模式" FontWeight="SemiBold" Margin="4,2,4,4"/>
+                  <ComboBox x:Name="NativeModeChoice" Margin="4,0,4,8"/>
+                  <WrapPanel>
+                    <Button x:Name="NativeSwitchScreenButton" Content="切换主屏 / 模式" Click="NativeSwitchScreenClick"/>
+                    <Button x:Name="NativeCalibrateButton" Content="确认校准" Click="NativeCalibrateClick" Visibility="Collapsed"/>
+                    <Button x:Name="NativeCapturePointerButton" Content="捕获鼠标" Click="NativeCapturePointerClick" Visibility="Collapsed"/>
+                  </WrapPanel>
+                  <WrapPanel Margin="0,6,0,0">
+                    <Button x:Name="NativeBackButton" Content="返回" Click="NativePhoneBackClick"/>
+                    <Button x:Name="NativeHomeButton" Content="主页" Click="NativePhoneHomeClick"/>
+                    <Button x:Name="NativeRecentButton" Content="最近任务" Click="NativePhoneRecentClick"/>
+                    <Button x:Name="NativePhoneRotateButton" Content="旋转 90°" Click="NativeRotateClick"/>
+                  </WrapPanel>
+                </StackPanel>
+              </StackPanel>
+              <StackPanel x:Name="VdWorkspaceTools">
+              <WrapPanel  Margin="0,12,0,0"><Button x:Name="VideoStartButton" Content="开始视频" Style="{StaticResource Primary}" IsEnabled="False" Click="VideoStartClick" AutomationProperties.AutomationId="videoStart"/><Button x:Name="VideoStopButton" Content="停止视频" IsEnabled="False" Click="VideoStopClick"/><Button x:Name="AudioButton" Content="播放声音" IsEnabled="False" Click="AudioStartClick"/><Button x:Name="RotateButton" Content="旋转 90°" Click="RotateVideoClick"/><Button Content="全屏" Click="FullscreenClick"/><Button Content="小窗" ToolTip="画面可控制远端。拖上沿中央移动，拖边角等比缩放，双击上沿中央或按 F11 还原" Click="SmallWindowClick" AutomationProperties.AutomationId="smallWindow"/><Button x:Name="DisconnectButton" Content="断开" Click="DisconnectClick" IsEnabled="False" AutomationProperties.AutomationId="disconnect"/></WrapPanel><Button x:Name="BackToList" Content="返回设备" Click="BackToListClick"/><WrapPanel Margin="0,8,0,12"><Button Content="画面 / 声音" Tag="media" Click="ToolClick" Padding="8,6"/><Button Content="键盘 / 鼠标" Tag="input" Click="ToolClick" Padding="8,6"/><Button Content="手柄" Tag="gamepad" Click="ToolClick" Padding="8,6"/><Button Content="设备" Tag="device" Click="ToolClick" AutomationProperties.AutomationId="toolDevice" Padding="8,6"/></WrapPanel>
               <Border x:Name="FusionPanel" Visibility="Collapsed" Background="{DynamicResource ColorE8F2FF}" CornerRadius="10" Padding="10,2,10,10" Margin="0,0,0,12">
                 <StackPanel>
                   <CheckBox x:Name="FusionToggle" Content="融合模式 · 本机任务栏" IsEnabled="False" Click="FusionClick" AutomationProperties.AutomationId="windowFusion" AutomationProperties.HelpText="{Binding Text, ElementName=FusionNotice}" ToolTip="{Binding Text, ElementName=FusionNotice}" ToolTipService.ShowOnDisabled="True"/>
@@ -429,6 +621,15 @@
                     <TextBlock x:Name="RemoteTaskbarNotice" TextWrapping="Wrap" Margin="4,0" FontSize="12"
                                Foreground="{DynamicResource Color18243B}" AutomationProperties.LiveSetting="Polite"
                                AutomationProperties.AutomationId="remoteTaskbarHint"/>
+                  </StackPanel>
+                  <StackPanel x:Name="SingleWindowPanel" Visibility="Collapsed" Margin="12,4,0,0">
+                    <CheckBox x:Name="SingleWindowToggle" Content="单窗口显示（当前窗口）" Click="SingleWindowClick"
+                              AutomationProperties.AutomationId="singleWindowMode"/>
+                    <CheckBox x:Name="SinglePixelExactToggle" Content="1:1 物理像素锐利显示" IsChecked="True" Margin="16,2,0,0"
+                              Click="SinglePixelExactClick" AutomationProperties.AutomationId="singlePixelExact"/>
+                    <TextBlock x:Name="SingleWindowNotice" TextWrapping="Wrap" Margin="4,0" FontSize="12"
+                               Foreground="{DynamicResource Color18243B}"
+                               Text="办公与原协议视频均可用：自动以等大小窗单独显示该应用，拖远端标题栏移动本机窗口，按 F11 或右键任务栏菜单可返回控制中心。"/>
                   </StackPanel>
                   <TextBlock x:Name="FusionFeedback" TextWrapping="Wrap" Visibility="Collapsed" Foreground="{DynamicResource Color18243B}" Margin="4,6,4,0" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
                   <Button x:Name="FusionRestore" Content="重新显示隐藏的入口" Visibility="Collapsed" Click="FusionRestoreClick" Padding="8,5" Margin="4,8,4,0" AutomationProperties.AutomationId="windowFusionRestore"/>
@@ -477,6 +678,7 @@
           <WrapPanel x:Name="AbsolutePointerModePanel" Margin="0,2,0,0"><TextBlock Text="绝对指针：" VerticalAlignment="Center" Margin="4,0,6,0"/><RadioButton x:Name="PointerMouseMode" Content="普通鼠标" GroupName="absPointerMode" IsChecked="True" Checked="AbsolutePointerModeClick" Margin="4,4"/><RadioButton x:Name="PointerTouchMode" Content="Windows 触屏" GroupName="absPointerMode" Checked="AbsolutePointerModeClick" Margin="4,4"/></WrapPanel><TextBlock Text="画面直接点击；Ctrl+Esc 开关转发。相对模式回到画面中心，适合游戏。无视频时点击下方区域输入键盘。" Foreground="{DynamicResource Color66758C}" Margin="0,10"/><WrapPanel x:Name="ShortcutKeys"/><Border x:Name="TouchPad" Focusable="True" InputMethod.IsInputMethodEnabled="True" KeyDown="ControlKeyDown" KeyUp="ControlKeyUp" PreviewTextInput="ControlPreviewTextInput" Height="140" Background="{DynamicResource ColorE8F2FF}" CornerRadius="12" Margin="0,16,0,8" MouseMove="PadMove" MouseDown="PadDown" MouseUp="PadUp" MouseWheel="PadWheel"><TextBlock Text="键盘 / 相对鼠标控制区" Foreground="#3A7BFC" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><WrapPanel><Button Content="左键" Tag="1" Click="MouseClick"/><Button Content="右键" Tag="2" Click="MouseClick"/><Button Content="释放输入" Click="ReleaseClick"/></WrapPanel><Separator Margin="0,12"/><TextBlock Text="中文 / 文本输入与剪贴板" FontWeight="SemiBold" Margin="0,4,0,6"/><TextBox x:Name="TextInputBox" AcceptsReturn="True" Height="68" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="TextInputBoxChanged" PreviewKeyDown="TextInputBoxPreviewKeyDown" AutomationProperties.AutomationId="textInputBox"/><CheckBox x:Name="ImeLiveToggle" Content="中文上屏即转发" IsChecked="True" Margin="0,0,0,6"/><WrapPanel><Button x:Name="SendTextButton" Content="发送输入到光标" Click="SendTextClick" IsEnabled="False"/><Button x:Name="PullClipboardButton" Content="读取宿主剪贴板" Click="PullClipboardClick" IsEnabled="False"/><Button x:Name="PushClipboardButton" Content="发送到宿主剪贴板" Click="PushClipboardClick" IsEnabled="False"/><Button x:Name="PullClipboardImageButton" Content="读取宿主图片" Click="PullClipboardImageClick" IsEnabled="False"/><Button x:Name="PushClipboardImageButton" Content="发送本机图片" Click="PushClipboardImageClick" IsEnabled="False"/><Button x:Name="PullClipboardFilesButton" Content="拉取远端文件" Click="PullClipboardFilesClick" IsEnabled="False"/><Button x:Name="PushClipboardFilesButton" Content="发送剪贴板文件" Click="PushClipboardFilesClick" IsEnabled="False"/></WrapPanel><CheckBox x:Name="SyncClipboardToggle" Content="自动同步剪贴板" IsChecked="True" Click="SyncClipboardClick"/><TextBlock x:Name="ClipboardStatus" Text="等待连接宿主文本与剪贴板能力" FontSize="12" Foreground="{DynamicResource Color66758C}" Margin="0,4,0,0"/></StackPanel>
               <StackPanel x:Name="GamepadTools" Visibility="Collapsed"><TextBlock Text="手柄" FontSize="17" FontWeight="SemiBold"/><ComboBox x:Name="GamepadSlot" SelectionChanged="GamepadSlotChanged" Margin="0,10"><ComboBoxItem Content="本机手柄 1"/><ComboBoxItem Content="本机手柄 2"/><ComboBoxItem Content="本机手柄 3"/><ComboBoxItem Content="本机手柄 4"/></ComboBox><TextBlock Text="选择本机 XInput 手柄，切出窗口释放。" Foreground="{DynamicResource Color66758C}" Margin="0,10"/><WrapPanel x:Name="PadButtons"/><TextBlock Text="左摇杆 / 右摇杆" Margin="0,14,0,6"/><WrapPanel x:Name="StickButtons"/><TextBlock Text="LT / RT 扳机" Margin="0,12,0,4"/><Slider x:Name="LeftTrigger" Maximum="255" ValueChanged="TriggerChanged"/><Slider x:Name="RightTrigger" Maximum="255" ValueChanged="TriggerChanged"/><TextBlock x:Name="DeviceConnection" Text="手柄未连接" Margin="0,12"/><TextBlock Text="当前连接提供一个手柄通道，可选择本机 XInput 槽位 0–3，支持震动回传。" Foreground="{DynamicResource Color66758C}" FontSize="12" Margin="0,12"/></StackPanel>
               <StackPanel x:Name="DeviceTools" Visibility="Collapsed"><TextBlock Text="设备" FontSize="17" FontWeight="SemiBold"/><StackPanel x:Name="PluginDeviceTools"><TextBlock x:Name="ControllerStatus" TextWrapping="Wrap"/><TextBlock x:Name="AssistanceStatus" TextWrapping="Wrap"/><Button x:Name="TelemetryButton" Content="查看宿主性能" Click="TelemetryClick" IsEnabled="False"/><StackPanel x:Name="MetricCards"/><TextBlock x:Name="HostMetrics" Foreground="{DynamicResource Color66758C}" Margin="0,10"/><CheckBox x:Name="AutoSleep" IsEnabled="False" Content="最后一个客户端断开 60 秒后睡眠" Click="AutoSleepClick"/><Button x:Name="SleepButton" Content="宿主睡眠…" IsEnabled="False" Click="SleepClick"/></StackPanel><Separator Margin="0,12"/><TextBlock Text="公网端口转发" FontWeight="SemiBold"/><TextBlock x:Name="SessionPortForwardStatus" Text="未连接转发隧道" FontSize="12" Foreground="{DynamicResource Color66758C}" Margin="0,4,0,6"/><StackPanel x:Name="SessionPortForwardList" Margin="0,0,0,8"/><Separator Margin="0,12"/><Button x:Name="ThemeButton" Content="深色主题" Click="ThemeClick"/><WrapPanel><Button Content="−" Click="ZoomOutClick"/><Button x:Name="ZoomLabel" Content="缩放" Click="ZoomResetClick"/><Button Content="+" Click="ZoomInClick"/></WrapPanel><TextBlock Text="连接日志"/><ListBox Background="{DynamicResource ColorWhite}" Foreground="{DynamicResource Color18243B}" x:Name="ConnectionLog" Height="140" FontSize="11" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/></StackPanel>
+              </StackPanel>
             </StackPanel>
           </ScrollViewer>
         </DockPanel></Border>

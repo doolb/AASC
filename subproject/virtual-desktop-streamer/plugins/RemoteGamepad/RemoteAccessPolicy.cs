@@ -119,9 +119,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         internal bool HasAnnotations=>Delegated("media")&&Delegated("annotate");
         internal bool HasSecurity=>Assisted&&(Delegated("workstation.lock")||Delegated("audio.mute"));
         internal bool HasShortcuts=>Delegated("apps")||Delegated("wake");
-#if !VD_SERVER
         // 仅切换已打开的应用。委派用户必须同时获得画面、输入及应用权限，避免只读会话枚举窗口标题。
         internal bool HasWindowSwitch=>Has("media")&&Has("input")&&Has("apps");
+#if !VD_SERVER
         // 自动隐藏属于当前 Windows 用户的外壳设置，只有窗口授权不足以改变它。
         internal bool HasTaskbarAutoHide=>HasWindowSwitch&&Has("settings");
 #endif
@@ -131,10 +131,9 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         {
             if(Expired)return false;
             switch(request.Type){
-#if !VD_SERVER
                 case "office.start":case "office.ack":case "office.sync":return Has("media");
-                case "window.list":case "window.activate":case "window.release":return HasWindowSwitch;
-#endif
+                case "window.list":case "window.activate":case "window.release":
+                case "window.resize":case "window.crop":return HasWindowSwitch;
                 case "annotation.open":case "annotation.join":case "annotation.leave":
                 case "annotation.stroke":case "annotation.clear":return HasAnnotations;
                 case "security.status":return HasSecurity;
@@ -148,6 +147,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 case "file.finish":case "file.cancel":case "file.pause":case "file.resume":return Delegated("files.read")||Delegated("files.write");
                 case "session.ping": case "input.release":return true;
                 case "input.touch":return HasTablet;
+                case "input.pen":return Has("input");
                 case "input.send":return Has("input");
                 case "clipboard.get":case "clipboard.set":case "clipboard.subscribe":
                 case "clipboard.image.get":case "clipboard.image.binary":return Has("clipboard");
@@ -161,14 +161,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 case "telemetry.start":return Has("telemetry");
                 case "monitor.session.status":case "monitor.session.add":case "monitor.session.mode":case "monitor.session.end":
                     return Delegated("display");
-                case "monitor.status":case "monitor.ensure":case "monitor.add":case "monitor.remove":case "monitor.mode":return Has("display");
+                case "monitor.status":case "monitor.ensure":case "monitor.add":case "monitor.remove":case "monitor.mode":
+                case "display.resolution.status":case "display.resolution.match":case "display.resolution.restore":
+                    return Has("display");
                 case "power.sleep":return Has("power");
                 case "config.set":
                     switch(request.Scope){
                         case "access.shortcuts":return HasShortcuts;
                         case "host.auth":return Admin||LocalAccess;
                         case "input.pointerMode":return Has("input");
-                        case "display.virtual":return Has("display");
+                        case "display.virtual":case "desktop.x11Display":case "desktop.monitor":return Has("display");
                         case null:case "":return Has("power");
                         default:return Has("settings");
                     }

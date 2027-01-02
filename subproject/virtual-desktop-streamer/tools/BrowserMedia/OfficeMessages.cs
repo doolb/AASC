@@ -13,7 +13,9 @@ internal static class OfficeMessages
     {
         "session.ping" or "office.start" or "office.ack" or "office.sync" or "video.stop" or
         "audio.start" or "audio.stop" or "desktop.snapshot" or "input.send" or "input.release" or
-        "input.touch" or "window.list" or "window.activate" or "window.release" or "telemetry.start" or
+        "input.touch" or "window.list" or "window.activate" or "window.release" or
+        "window.resize" or "window.crop" or "telemetry.start" or
+        "display.resolution.status" or "display.resolution.match" or "display.resolution.restore" or
         "annotation.open" or "annotation.join" or "annotation.leave" or "annotation.stroke" or "annotation.clear" or
         "security.status" or "security.lock" or "security.arm" or "security.disarm" or "security.mute" or
         "security.restore" or "shortcut.list" or "shortcut.launch" or "shortcut.wake" or
@@ -25,7 +27,7 @@ internal static class OfficeMessages
         "clipboard.files.get" or "clipboard.file.read" or "clipboard.file.put" or "clipboard.file.write" or
         "clipboard.file.finish" or "clipboard.files.commit" => true,
         "config.set" => !request.TryGetProperty("scope", out var scope) ||
-            scope.GetString() is "input.pointerMode" or "display.virtual" or "access.shortcuts",
+            scope.GetString() is "input.pointerMode" or "display.virtual" or "access.shortcuts" or "desktop.x11Display" or "desktop.monitor",
         _ => false
     };
 

@@ -68,7 +68,7 @@ namespace Aasc.Streamer.Plugin.Host
         private bool disposed;
 
         public HostMediaHub(IHostMediaBackend backend, HostConfig config, HostAuthenticationSettings? authentication = null, IHostVirtualMonitorServices? monitors = null)
-        { this.backend = backend; tablet = backend is NativeMediaBackend ? new WindowsTabletOutput() : null; this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
+        { this.backend = backend; tablet = backend is NativeMediaBackend ? new WindowsTabletOutput() : null; pen = (backend as IHostPenBackend)?.PenOutput ?? (backend is NativeMediaBackend ? new WindowsPenOutput() : null); this.config = config; this.authentication = authentication; this.monitors = monitors ?? new HostVirtualMonitors(); backend.Revoked += Revoke; }
         internal IHostVirtualMonitorServices Monitors => monitors;
         internal IHostDesktopVideoServices? DesktopVideo => backend as IHostDesktopVideoServices;
         internal IHostPlatformVideoServices? PlatformVideo => backend as IHostPlatformVideoServices;
@@ -185,7 +185,10 @@ namespace Aasc.Streamer.Plugin.Host
                 inputOwner = session;
                 if(contacts.Length!=0&&command.Kind is HostInputKind.MouseMove or HostInputKind.MouseDown or HostInputKind.MouseUp or HostInputKind.MouseRelative or HostInputKind.Scroll)
                     throw new InvalidOperationException("touch_active");
+                if(penActive&&command.Kind is HostInputKind.MouseMove or HostInputKind.MouseDown or HostInputKind.MouseUp or HostInputKind.MouseRelative or HostInputKind.Scroll)
+                    throw new InvalidOperationException("pen_active");
                 touchOwnsLease=false;
+                penOwnsLease=false;
                 try { backend.SendInput(command); }
                 catch
                 {
@@ -285,6 +288,7 @@ namespace Aasc.Streamer.Plugin.Host
             HostMediaSession[] remaining;
             lock (gate) { if (disposed) return; disposed = true; remaining = sessions.ToArray(); }
             foreach (HostMediaSession session in remaining) try { session.Close(); } catch (Exception) { }
+            try { pen?.Dispose(); } catch (Exception) { }
             backend.Revoked -= Revoke;
             backend.Dispose();
         }
@@ -389,7 +393,7 @@ namespace Aasc.Streamer.Plugin.Host
         }
     }
 
-    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostTabletSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession, IHostClipboardImageSession
+    public sealed class HostMediaSession : MarshalByRefObject, IHostMediaSession, IHostTabletSession, IHostPenSession, IHostInputFeedbackSession, IHostNativePeerSession, IHostClipboardSession, IHostClipboardImageSession
     {
         private readonly object gate = new object();
         private readonly Queue<byte[]> audio = new Queue<byte[]>();
@@ -429,6 +433,10 @@ namespace Aasc.Streamer.Plugin.Host
         public void StopAudio() => hub.StopAudio(this);
         public bool TabletAvailable { get { CheckOpen();return hub.TabletAvailable; } }
         public void SendTablet(string phase,int[] contacts)=>hub.Touch(this,phase,contacts);
+        public bool PenAvailable { get { CheckOpen(); return hub.PenAvailable; } }
+        public string? PenBackend { get { CheckOpen(); return hub.PenBackend; } }
+        public void SendPen(HostPenFrame frame) => hub.SendPen(this, frame);
+        public void CancelPen() => hub.CancelPen(this);
         public void SendInput(HostInputCommand command) => hub.Input(this, command);
         public void ReleaseInput() => hub.ReleaseInput(this);
         public HostGamepadFeedback? ReadInputFeedback() => hub.Feedback(this);

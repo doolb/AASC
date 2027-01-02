@@ -107,3 +107,11 @@ HostPluginMediaServices 的虚拟屏查询/修改改用短锁登记、锁外执�
 101 / 2080Ti、Compute 1280×720、同一客户端及插件，各 120 秒只替换宿主前后对照：fMP4 接收间隔 >500ms 从 48 次降为 0，最大 541.08→51.47ms；RTC 从 46 次降为 0，最大 542.08→50.17ms。修复后两路实际呈现 >100ms 均为 0。线程与封装单独修改未消除停顿，不能作为根因归因。
 
 S07 的 `IHostTabletSession` 为 SDK 可选会话接口，使用现有输入占用与归还流程，详见[插件平板多点设计](remote-gamepad-plugin.md)。不经系统服务转送，不改变原厂输入钩子。
+
+## 2026-12-28 重编译 C# 宿主兼容（VendorMetadataResolver）
+
+为支持 `subproject/virtual-desktop-streamer-rebuild` 恢复并重新编译的 C# 宿主（新生成 `ModuleVersionId` 与规范化符号名），在 `src/Plugin.Host/` 新增表驱动 `VendorMetadataResolver.cs`，并接入 `NativeMediaBackend`、`NativeEncoderBridge`、`NativeEncoderConfiguration`：
+- 运行在原版 IL 补丁 EXE（`ModuleVersionId == 6dea84b4-ba87-49a9-9c29-1ffaa8932b17`）时，直通原有 `ResolveType/ResolveField/ResolveMethod/GetType`，保持 100% 零回归；
+- 运行在重编译 C# 宿主（包含 `Aasc.Streamer.RebuildMetadataV1` 且名称版本为 `VirtualDesktop.Streamer 1.34.19.0`）时，通过编译期强校验元数据表完成类型、字段、方法与原版混淆名解析。
+
+实施结果：`HostTests` 858 项全通过；Windows 192.168.1.61 隔离目录实测重编译宿主中 `gpu-encoder`、`plugin-dashboard`、`remote-gamepad` 三插件全部 `running: true, error: null`，`Client.Wpf.exe --native-test`（WS/fMP4）与 `--direct-test`（原协议四通道）双路径均通过，未修改生产目录。

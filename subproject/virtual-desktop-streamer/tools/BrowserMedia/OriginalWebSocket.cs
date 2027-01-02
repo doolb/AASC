@@ -23,9 +23,9 @@ internal static class OriginalWebSocket
         return certificate.MatchesHostname(uri.Host,allowWildcards:false,allowCommonName:false);
     }
 
-    internal static Task Upgrade(SslStream stream,IPAddress address,int port,X509Certificate2 certificate,string allowedOrigin,CancellationToken cancel,string? expectedHost=null)
+    internal static Task Upgrade(SslStream stream,IPAddress address,int port,X509Certificate2 certificate,string allowedOrigin,CancellationToken cancel,string? expectedHost=null,Action? native=null)
         => UpgradeCore(stream,"GET /original HTTP/1.1",host=>ValidHost(host,address,port,certificate)&&
-            (expectedHost==null||string.Equals(host,expectedHost,StringComparison.OrdinalIgnoreCase)),allowedOrigin,false,cancel);
+            (expectedHost==null||string.Equals(host,expectedHost,StringComparison.OrdinalIgnoreCase)),allowedOrigin,false,cancel,native);
 
 #if VD_SERVER
     // 孤立的手机分享端口只接受 /session，不会进入原协议或桌面鉴权。
@@ -36,7 +36,7 @@ internal static class OriginalWebSocket
         => UpgradeCore(stream,"GET /panel HTTP/1.1",host=>string.Equals(host,endpoint.ToString(),StringComparison.Ordinal),
             "null",true,cancel);
 #endif
-    private static async Task UpgradeCore(Stream stream,string request,Func<string,bool> validHost,string allowedOrigin,bool requireOrigin,CancellationToken cancel)
+    private static async Task UpgradeCore(Stream stream,string request,Func<string,bool> validHost,string allowedOrigin,bool requireOrigin,CancellationToken cancel,Action? native=null)
     {
         var bytes=new List<byte>(1024);var one=new byte[1];
         while(bytes.Count<8192) {
@@ -49,7 +49,9 @@ internal static class OriginalWebSocket
             if(value>126 || (value<32 && value!=9 && value!=10 && value!=13) || (value==13 && (i+1>=bytes.Count || bytes[i+1]!=10)) || (value==10 && (i==0 || bytes[i-1]!=13)))throw new InvalidDataException("invalid_upgrade");
         }
         string[] lines=Encoding.ASCII.GetString(bytes.ToArray()).Split(new[]{"\r\n"},StringSplitOptions.None);
-        if(lines.Length<3 || lines[0]!=request)throw new InvalidDataException("invalid_upgrade");
+        if(lines.Length<3)throw new InvalidDataException("invalid_upgrade");
+        if(native!=null && lines[0]=="GET /native HTTP/1.1")native();
+        else if(lines[0]!=request)throw new InvalidDataException("invalid_upgrade");
         var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(string line in lines.Skip(1)){
             if(line.Length==0)continue;int colon=line.IndexOf(':');

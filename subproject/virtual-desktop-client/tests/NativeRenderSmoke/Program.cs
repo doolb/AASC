@@ -31,7 +31,8 @@ internal static class Program
         var checks=new List<object>();MFStartup(false).CheckError();
         try {
             using var renderer=new D3D11VideoPresenter(hwnd);
-            foreach(var size in new[]{(960,540,544),(1920,1080,1088)})foreach(bool gpu in new[]{false,true}) {
+            // 小尺寸使用手机专用页的可见宽高，同样检查编码填充不进入画面。
+            foreach(var size in new[]{(384,216,224),(960,540,544),(1920,1080,1088)})foreach(bool gpu in new[]{false,true}) {
                 int width=size.Item1,visibleHeight=size.Item2,codedHeight=size.Item3,pitch=width+32;
                 var pixels=new byte[pitch*codedHeight*3/2];
                 // 有效画面六条灰阶带；填充行和每行尾部用不同值，错误跨度不能蒙混过关。
@@ -44,7 +45,12 @@ internal static class Program
                 if(texture!=null){var context=(ID3D11DeviceContext)typeof(D3D11VideoPresenter).GetField("context",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(renderer)!;memory.Lock(out pointer,out _,out _);try{context.UpdateSubresource(texture,0,null,pointer,(uint)pitch,0);}finally{memory.Unlock();}}
                 sample.AddBuffer(surface??memory);
                 var layout=VideoFrameLayout.Create(width,codedHeight,width,visibleHeight,pitch);
-                for(int frame=0;frame<10;frame++){renderer.Present(sample,layout);Thread.Sleep(35);}
+                for(int frame=0;frame<10;frame++)
+                {
+                    renderer.Present(sample,layout,request:null,timestamp:frame*333333L,
+                        keepProcessing:()=>true,backlogFull:()=>false);
+                    Thread.Sleep(35);
+                }
                 if(renderer.DxgiDecoded!=gpu)throw new Exception("呈现路径与测试输入不一致");
                 GetClientRect(hwnd,out var rect);var viewport=VideoViewport.Fit(rect.Right,rect.Bottom,width,visibleHeight);var origin=new PointI();ClientToScreen(hwnd,ref origin);
                 nint dc=GetDC(0);var bands=new List<int>();

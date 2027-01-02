@@ -15,6 +15,7 @@ internal sealed partial class NativePlayback : IDisposable
     private readonly nint window;
     internal volatile bool TemporaryZoom;
     internal volatile float ViewScale=1;
+    internal volatile int RotationDegrees;
     internal float Zoom=>Math.Min(4,ViewScale*(TemporaryZoom?2:1));
     private FrameGenerationRequest frameGeneration = new(null, false, false, 60, false, null);
     private long currentDecodeTimestamp,currentReceiveTimestamp;
@@ -32,6 +33,7 @@ internal sealed partial class NativePlayback : IDisposable
     public int Width,Height;
     public string LayoutDescription="";
     public int Queued => queue.Count;
+    internal long LastWaitMs=>queue.LastWaitMs;
     public long Dropped => queue.Dropped;
     public long QueueOverflows => queue.Overflows;
     public int QueueHighWater => queue.HighWater;
@@ -95,7 +97,8 @@ internal sealed partial class NativePlayback : IDisposable
                 using var frame=decodedFrames.Take(stop.Token);
                 if(frame==null)break;
                 var request=Volatile.Read(ref frameGeneration);
-                presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull,Zoom);
+                GetWindowCrop(out Shared.OfficeCropRect? crop, out int cropDesktopW, out int cropDesktopH);
+                presenter.Present(frame.Sample,frame.Layout,request,frame.Timestamp,()=>!stop.IsCancellationRequested&&ReferenceEquals(request,Volatile.Read(ref frameGeneration)),()=>decodedFrames.IsFull,Zoom,crop,cropDesktopW,cropDesktopH,RotationDegrees);
                 Width=frame.Layout.Width;Height=frame.Layout.Height;DxgiOutput=presenter.DxgiDecoded;DisplayRefreshRate=presenter.RefreshRate;LastInterpolationSlots=presenter.LastInterpolationSlots;LastSourceTimestamp=presenter.LastSourceTimestamp;LayoutDescription=presenter.LayoutDescription;
                 Interlocked.Exchange(ref GeneratedFrames,presenter.Generated);
                 if(presenter.Presented!=Interlocked.Read(ref Frames))

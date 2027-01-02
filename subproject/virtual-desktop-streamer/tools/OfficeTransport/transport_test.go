@@ -166,3 +166,59 @@ func TestRealPeer(t *testing.T) {
 		}
 	}
 }
+
+func startWithMode(t *testing.T, server bool, mode string) *localEnd {
+	r, w := io.Pipe()
+	src, dst := io.Pipe()
+	a := &localEnd{w, src, make(chan string, 1)}
+	go func() { defer dst.Close(); defer r.Close(); a.runResult <- run(t.Context(), r, &output{dst: dst}) }()
+	t.Cleanup(func() { w.Close(); src.Close() })
+	data, _ := json.Marshal(settings{Server: server, Mode: mode})
+	a.write(t, initKind, data)
+	return a
+}
+
+func TestRealTunnelPeer(t *testing.T) {
+	a, b := startWithMode(t, false, "tunnel"), startWithMode(t, true, "tunnel")
+	offer, answer := a.read(t, candidates), b.read(t, candidates)
+	a.write(t, candidates, answer)
+	b.write(t, candidates, offer)
+	for _, end := range []*localEnd{a, b} {
+		var r route
+		if e := json.Unmarshal(end.read(t, ready), &r); e != nil || r.Relayed || r.Local != "host" {
+			t.Fatal("实际路径有误", r)
+		}
+	}
+	for _, c := range []struct {
+		k        byte
+		n        int
+		src, dst *localEnd
+	}{
+		{tunnelMessaging, 128, a, b},
+		{tunnelInput, 512, b, a},
+		{tunnelVideo, 16385, b, a},
+		{tunnelAudio, 1924, b, a},
+		{tunnelDiscovery, 9, a, b},
+		{tunnelPlugin, 4096, a, b},
+		{tunnelForwardTcp, 16384, a, b},
+		{tunnelForwardTcp, 16384, b, a},
+		{tunnelForwardUdp, 1400, a, b},
+		{tunnelForwardUdp, 8192, b, a},
+	} {
+		packet := bytes.Repeat([]byte{c.k}, c.n)
+		c.src.write(t, c.k, packet)
+		r, e := readTunnelRecord(c.dst.out, func(k byte) bool { return k == c.k })
+		if e != nil || !bytes.Equal(packet, r.data) {
+			t.Fatalf("隧道通道 %d 数据损坏: %v", c.k, e)
+		}
+	}
+	a.in.Close()
+	b.in.Close()
+	for _, end := range []*localEnd{a, b} {
+		select {
+		case <-end.runResult:
+		case <-time.After(5 * time.Second):
+			t.Fatal("进程未释放")
+		}
+	}
+}

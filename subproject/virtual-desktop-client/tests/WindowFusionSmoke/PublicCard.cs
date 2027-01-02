@@ -75,11 +75,14 @@ internal static partial class FusionSmoke
                 Check(ClientUi.Permitted(ready, "apps") && ClientUi.Capability(ready, "windowSwitch") &&
                     Read<bool>("fusionAvailable"), "授权包含 apps，实际会话可切换应用");
             }
-            bool yuv = Read<PluginRemoteSession>("session").SupportsOfficeYuv;
-            Check(playback.OfficeSampling == (yuv ? "4:2:0" : null), "首屏实收格式 " + (playback.OfficeSampling ?? "兼容格式"));
+            var officeSession = Read<PluginRemoteSession>("session");
+            bool rfx = officeSession.SupportsOfficeRfx;
+            bool yuv = officeSession.SupportsOfficeYuv;
+            string? expectedFirst = rfx ? "Clear+RFX" : yuv ? "4:2:0" : null;
+            Check(playback.OfficeSampling == expectedFirst, "首屏实收格式 " + (playback.OfficeSampling ?? "兼容格式"));
             if (Environment.GetEnvironmentVariable("VD_TEST_EXPECT_YUV") == "1")
-                Check(yuv, "测试宿主已声明办公色度能力");
-            if (fusion || yuv)
+                Check(yuv || rfx, "测试宿主已声明办公扩展能力");
+            if (fusion || yuv || rfx)
             {
                 if (fusion) await ExerciseFusionAsync(window, playback, true);
                 foreach (string tier in new[] { "balanced", "lossless" })
@@ -92,7 +95,8 @@ internal static partial class FusionSmoke
                     await Until(() => Read<NativePlayback?>("playback") is { Frames: > 0 } p && p.OfficeTier == tier,
                         "同一公网连接收到新档位画面 " + tier, 12000);
                     NativePlayback active = Read<NativePlayback>("playback");
-                    string? sampling = yuv ? (tier == "balanced" ? "4:2:2" : "4:4:4") : null;
+                    string? sampling = rfx ? (tier == "lossless" ? "Clear+RFX 无损" : "Clear+RFX")
+                        : yuv ? (tier == "balanced" ? "4:2:2" : "4:4:4") : null;
                     Check(active.OfficeSampling == sampling, "重选实收格式 " + (sampling ?? "兼容格式"));
                     if (fusion) await ExerciseFusionAsync(window, active, true);
                 }

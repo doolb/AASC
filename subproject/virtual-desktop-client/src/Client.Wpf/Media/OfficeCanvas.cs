@@ -13,15 +13,21 @@ internal enum OfficeResult { Ignore, Pending, Sync, Present }
 /// 只有收到连续的最后一个分片才允许显示。部分画布不重绘，丢片后等宿主按下一序号完整覆盖。
 /// 一个播放线程独占像素和解压缓冲，重新连接后不能沿用之前的基线。
 /// </summary>
-internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Area,byte[],byte[]> decodeJpeg, string? yuvTier = null)
+internal sealed class OfficeCanvas
 {
+    private readonly Guid id;
+    private readonly bool lossless;
+    private readonly Action<OfficeWire.Area,byte[],byte[]> decodeJpeg;
+    private readonly OfficeWire.OfficeMode mode;
+    private readonly OfficeClearCodec.Decoder? clearDecoder;
+    private readonly OfficeRemoteFx.Workspace? rfxWorkspace;
     private readonly byte[] scratch = new byte[OfficeWire.Region * OfficeWire.Region * 4];
     // 只有完整增量到达后才修改画布。含复制时只做一次快照，向上、向下或多块交错都读取上一帧。
     private readonly System.Collections.Generic.List<OfficeWire.Block> pending = new();
     private byte[] sourcePixels = [];
     private readonly byte[] packed = new byte[OfficeYuv.Capacity];
-    private readonly OfficeWire.Codec? negotiated = yuvTier == null ? null : OfficeYuv.ForTier(yuvTier);
-    internal long YuvBlocks, YuvPreviews;
+    private readonly OfficeWire.Codec? negotiated;
+    internal long YuvBlocks, YuvPreviews, ClearBlocks, RfxBlocks, RfxPreviews;
     internal string? Sampling { get; private set; }
     private int expected = 1, number, last = -1;
     private bool reset, gap, needReset = true;
@@ -31,6 +37,20 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
     internal byte[] Pixels { get; private set; } = [];
     internal bool CanRepaint => number == 0 && !needReset && !gap;
     internal long JpegBlocks, ExactBlocks, Resets, Syncs, Copies, Palettes, Filters, PalettePreviews;
+
+    internal OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Area,byte[],byte[]> decodeJpeg, string? yuvTier = null, OfficeWire.OfficeMode? negotiatedMode = null)
+    {
+        this.id = id;
+        this.lossless = lossless;
+        this.decodeJpeg = decodeJpeg;
+        mode = negotiatedMode ?? (yuvTier != null ? OfficeWire.OfficeMode.Yuv : OfficeWire.OfficeMode.Legacy);
+        negotiated = mode == OfficeWire.OfficeMode.Yuv ? OfficeYuv.ForTier(yuvTier ?? (lossless ? "lossless" : "economy")) : null;
+        if (mode == OfficeWire.OfficeMode.ClearRfx)
+        {
+            clearDecoder = new OfficeClearCodec.Decoder();
+            rfxWorkspace = new OfficeRemoteFx.Workspace();
+        }
+    }
 
     internal OfficeResult Apply(byte[] message)
     {
@@ -46,6 +66,7 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
                 Width = part.Width;
                 Height = part.Height;
                 if (Pixels.Length != Width * Height * 4) Pixels = new byte[Width * Height * 4];
+                clearDecoder?.Reset();
             }
         }
         if (part.Reset != reset || Width != part.Width || Height != part.Height) gap = true;
@@ -103,12 +124,34 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
 
     private void Render(OfficeWire.Area area, OfficeWire.Block block)
     {
-        // 每条流只允许协商的采样方式和合规的 Copy，禁止用预览或旧格式绕过无损档约束。
-        if (block.Format != OfficeWire.Codec.Copy &&
+        // 每条流只允许协商模式下的合法块格式，禁止用未协商扩展或旧格式绕过无损档约束。
+        if (mode == OfficeWire.OfficeMode.ClearRfx)
+        {
+            bool allowed = block.Format is OfficeWire.Codec.Solid or OfficeWire.Codec.Copy or OfficeWire.Codec.ClearCodec or OfficeWire.Codec.RemoteFx
+                || (lossless && block.Format == OfficeWire.Codec.Yuv444);
+            if (!allowed) throw new InvalidDataException("办公画面与协商的 ClearCodec+RemoteFX 模式不一致");
+        }
+        else if (block.Format != OfficeWire.Codec.Copy &&
             (negotiated.HasValue ? block.Format != negotiated.Value : block.Format >= OfficeWire.Codec.Yuv420))
+        {
             throw new InvalidDataException("办公画面与协商的色度档位不一致");
+        }
         switch (block.Format)
         {
+            case OfficeWire.Codec.ClearCodec:
+                clearDecoder!.Decode(block.Data, area, block.Mask, lossless, reset, scratch);
+                area.CopyTiles(block.Mask, Pixels, Width * 4, scratch, true);
+                Sampling ??= ClearRfxLabel();
+                ClearBlocks++;
+                ExactBlocks++;
+                break;
+            case OfficeWire.Codec.RemoteFx:
+                rfxWorkspace!.Decode(block.Data, area, block.Mask, lossless, Pixels, Width * 4, out bool rfxPreview);
+                Sampling ??= ClearRfxLabel();
+                RfxBlocks++;
+                if (rfxPreview) RfxPreviews++;
+                else if (lossless) ExactBlocks++;
+                break;
             case OfficeWire.Codec.Yuv420:
             case OfficeWire.Codec.Yuv422:
             case OfficeWire.Codec.Yuv444:
@@ -132,14 +175,18 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
                 for (int row = 0; row < area.Height; row++)
                     Buffer.BlockCopy(sourcePixels, ((y + row) * Width + x) * 4,
                         Pixels, ((area.Y + row) * Width + area.X) * 4, area.Width * 4);
+                if (mode == OfficeWire.OfficeMode.ClearRfx) Sampling ??= ClearRfxLabel();
                 ExactBlocks++;
                 Copies++;
                 break;
             default:
                 Exact(area, block);
+                if (mode == OfficeWire.OfficeMode.ClearRfx) Sampling ??= ClearRfxLabel();
                 break;
         }
     }
+
+    private string ClearRfxLabel() => lossless ? "Clear+RFX 无损" : "Clear+RFX";
 
     private void RenderYuv(OfficeWire.Area area, OfficeWire.Block block)
     {
@@ -178,7 +225,7 @@ internal sealed class OfficeCanvas(Guid id, bool lossless, Action<OfficeWire.Are
             }
         }
         area.CopyTiles(block.Mask, Pixels, Width * 4, scratch, true);
-        Sampling ??= OfficeYuv.Sampling(block.Format);
+        Sampling ??= mode == OfficeWire.OfficeMode.ClearRfx ? ClearRfxLabel() : OfficeYuv.Sampling(block.Format);
         YuvBlocks++;
         if (layout.Preview != 0) YuvPreviews++;
         else if (full) ExactBlocks++;

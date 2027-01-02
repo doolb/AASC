@@ -24,6 +24,10 @@ func run(parent context.Context, src io.Reader, out *output) string {
 	if configRecord(src, initKind, &s) != nil {
 		return "invalid_config"
 	}
+	if s.Mode != "" && s.Mode != "office" && s.Mode != "tunnel" {
+		return "invalid_config"
+	}
+	tunnelMode := s.Mode == "tunnel"
 	cert, e := identity()
 	if e != nil {
 		return "identity_failed"
@@ -68,19 +72,23 @@ func run(parent context.Context, src io.Reader, out *output) string {
 	transport := &quic.Transport{Conn: path}
 	defer transport.Close()
 	ctx, cancel = context.WithTimeout(parent, 7*time.Second)
-	c, e := establish(ctx, transport, path, tc, s.Server)
+	c, e := establish(ctx, transport, path, tc, s.Server, tunnelMode)
 	cancel()
 	if e != nil {
 		return "quic_handshake"
 	}
 	defer c.CloseWithError(0, "")
-	if !c.ConnectionState().SupportsDatagrams.Remote {
+	if !tunnelMode && !c.ConnectionState().SupportsDatagrams.Remote {
 		return "no_datagrams"
 	}
 	if out.emit(record{ready, pair}) != nil {
 		return ""
 	}
-	_ = pump(c, src, out, s.Server)
+	if tunnelMode {
+		_ = pumpTunnel(c, src, out)
+	} else {
+		_ = pump(c, src, out, s.Server)
+	}
 	return ""
 }
 

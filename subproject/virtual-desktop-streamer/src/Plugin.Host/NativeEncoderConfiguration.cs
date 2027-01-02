@@ -17,14 +17,14 @@ namespace Aasc.Streamer.Plugin.Host
         private readonly MethodInfo[] notifications;
         private readonly FieldInfo[] events;
 
-        internal static NativeEncoderConfiguration Bind(Module module)
+        internal static NativeEncoderConfiguration Bind(VendorMetadataResolver resolver)
         {
-            // 1.34.19.0 中七个连续字段与七个虚方法一一对应。按元数据标识绑定，不依赖混淆名称和反射枚举顺序。
+            // 1.34.19.0 中七个连续字段与七个虚方法一一对应；原版按元数据标识绑定，重编译宿主通过 RebuildMetadataV1 强类型表绑定。
             var indices = Enumerable.Range(0, 7);
-            return new NativeEncoderConfiguration(module.ResolveType(0x02003E12),
-                indices.Select(i => module.ResolveField(0x04014D90 + i)!).ToArray(),
-                indices.Select(i => (MethodInfo)module.ResolveMethod(0x06021544 + i)!).ToArray(),
-                new[] { module.ResolveField(0x04014D97)!, module.ResolveField(0x04014D98)! });
+            return new NativeEncoderConfiguration(resolver.ResolveType(0x02003E12),
+                indices.Select(i => resolver.ResolveField(0x04014D90 + i)).ToArray(),
+                indices.Select(i => resolver.ResolveMethod(0x06021544 + i)).ToArray(),
+                new[] { resolver.ResolveField(0x04014D97), resolver.ResolveField(0x04014D98) });
         }
 
         internal NativeEncoderConfiguration(Type baseType, FieldInfo[] settings, MethodInfo[] notifications, FieldInfo[] events)

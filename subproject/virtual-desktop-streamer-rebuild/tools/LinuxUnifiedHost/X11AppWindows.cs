@@ -1,10 +1,12 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
 using Aasc.Streamer.Plugin.RemoteGamepad;
 using VirtualDesktop.Server.Platform;
 
 namespace Aasc.LinuxUnifiedHost;
 
-/// <summary>窗口管理器负责激活与最大化。即使多个控制者同时查询，XCB 事件队列也只由一个调用者消费。</summary>
-internal sealed partial class XcbDesktop : IAppWindows
+/// <summary>窗口管理器负责激活、最大化与单窗口边界。即使多个控制者同时查询，XCB 事件队列也只由一个调用者消费。</summary>
+internal sealed partial class XcbDesktop : IMoveAwareAppWindows
 {
     private readonly object windowGate = new();
     private const int ClientLimit = 512;
@@ -12,6 +14,36 @@ internal sealed partial class XcbDesktop : IAppWindows
     private const string State = "_NET_WM_STATE";
     private const string Horizontal = "_NET_WM_STATE_MAXIMIZED_HORZ";
     private const string Vertical = "_NET_WM_STATE_MAXIMIZED_VERT";
+    private const ushort ConfigWidth = 0x04;
+    private const ushort ConfigHeight = 0x08;
+    private const ushort Button1Mask = 0x0100;
+
+    [DllImport(Xcb)] private static extern uint xcb_configure_window(nint c, uint window, ushort mask, uint[] values);
+    [DllImport(Xcb)] private static extern int xcb_flush(nint c);
+    [DllImport(Xcb)] private static extern uint xcb_query_pointer(nint c, uint window);
+    [DllImport(Xcb)] private static extern nint xcb_query_pointer_reply(nint c, uint cookie, nint error);
+    [DllImport(Xcb)] private static extern uint xcb_query_tree(nint c, uint window);
+    [DllImport(Xcb)] private static extern nint xcb_query_tree_reply(nint c, uint cookie, nint error);
+    [DllImport(Xcb)] private static extern int xcb_query_tree_children_length(nint reply);
+    [DllImport(Xcb)] private static extern nint xcb_query_tree_children(nint reply);
+    [DllImport(Xcb)] private static extern uint xcb_get_window_attributes(nint c, uint window);
+    [DllImport(Xcb)] private static extern nint xcb_get_window_attributes_reply(nint c, uint cookie, nint error);
+
+    private static long ReadProcessStartOrder(uint pid)
+    {
+        if (pid == 0) return 0;
+        try
+        {
+            string stat = File.ReadAllText($"/proc/{pid}/stat");
+            int rparen = stat.LastIndexOf(')');
+            if (rparen < 0 || rparen + 2 >= stat.Length) return 0;
+            string[] fields = stat[(rparen + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length > 19 && long.TryParse(fields[19], NumberStyles.None, CultureInfo.InvariantCulture, out long ticks))
+                return ticks;
+        }
+        catch (Exception) { }
+        return 0;
+    }
 
     // 登录后窗口管理器可能晚于宿主启动或重新启动。每个获准的新连接重新检测一次，
     // 不因能力探测失败中断已经可用的办公采集与原协议连接。
@@ -50,7 +82,7 @@ internal sealed partial class XcbDesktop : IAppWindows
         return workspace == null || workspace == uint.MaxValue || workspace == Number(root, "_NET_CURRENT_DESKTOP");
     }
 
-    private DesktopWindow? Inspect(uint id, DesktopScreen screen)
+    private DesktopWindow? Inspect(uint id, DesktopScreen screen, uint activeWindow = 0)
     {
         if (id == 0 || id == root || !OnWorkspace(id)) return null;
         uint? parent = Number(id, "WM_TRANSIENT_FOR", Window);
@@ -70,7 +102,8 @@ internal sealed partial class XcbDesktop : IAppWindows
         if (string.IsNullOrWhiteSpace(title)) return null;
         string name = Text(id, "WM_CLASS");
         uint generation = Watch(id);
-        return generation == 0 ? null : new DesktopWindow((nint)id, pid, generation, name, title);
+        return generation == 0 ? null : new DesktopWindow((nint)id, pid, generation, name, title,
+            active: activeWindow != 0 && id == activeWindow, createdOrder: ReadProcessStartOrder(pid));
     }
 
     public IReadOnlyList<DesktopWindow> List()
@@ -79,10 +112,11 @@ internal sealed partial class XcbDesktop : IAppWindows
         {
             Guard();
             DesktopScreen screen = desktop.Screen();
+            uint activeWindow = Number(root, Active, Window) ?? 0;
             List<DesktopWindow> result = [];
             foreach (uint id in Clients())
             {
-                if (Inspect(id, screen) is { } item) result.Add(item);
+                if (Inspect(id, screen, activeWindow) is { } item) result.Add(item);
                 if (result.Count == WindowCatalog.Limit) break;
             }
             Drain();
@@ -162,6 +196,122 @@ internal sealed partial class XcbDesktop : IAppWindows
 
     public async Task<bool> ActivateAsync(DesktopWindow window, Func<bool> authorized, CancellationToken token)
     {
+        var (maximized, _) = await ActivateWindowAsync(window, noMaximize: false, authorized, token).ConfigureAwait(false);
+        return maximized;
+    }
+
+    public RemoteWindowBounds? Bounds(DesktopWindow window)
+    {
+        lock (windowGate)
+        {
+            try
+            {
+                Guard();
+                return ReadBoundsLocked(window);
+            }
+            catch (Exception) { return null; }
+        }
+    }
+
+    private RemoteWindowBounds? ReadBoundsLocked(DesktopWindow window)
+    {
+        DesktopScreen screen = desktop.Screen();
+        if (screen.Width <= 0 || screen.Height <= 0) return null;
+        uint id = (uint)window.Handle;
+        if (!generations.TryGetValue(id, out uint gen) || gen != window.Thread) return null;
+
+        uint[] states = Numbers(id, State);
+        nint attr = xcb_get_window_attributes_reply(connection, xcb_get_window_attributes(connection, id), 0);
+        if (attr == 0) return null;
+        byte mapState;
+        try { mapState = Marshal.ReadByte(attr, 26); }
+        finally { free(attr); }
+        bool minimized = mapState != 2 || states.Contains(Key("_NET_WM_STATE_HIDDEN"));
+        if (minimized)
+        {
+            return new RemoteWindowBounds { Minimized = true, DesktopWidth = screen.Width, DesktopHeight = screen.Height };
+        }
+
+        if (!TryGetRootRectLocked(id, out int gx, out int gy, out int gw, out int gh)) return null;
+        uint[] extents = Numbers(id, "_NET_FRAME_EXTENTS", Cardinal, 4);
+        int left = extents.Length >= 4 ? (int)Math.Min(extents[0], 128) : 0;
+        int right = extents.Length >= 4 ? (int)Math.Min(extents[1], 128) : 0;
+        int top = extents.Length >= 4 ? (int)Math.Min(extents[2], 128) : 0;
+        int bottom = extents.Length >= 4 ? (int)Math.Min(extents[3], 128) : 0;
+
+        int mainL = Math.Clamp(gx - left - screen.Left, 0, screen.Width);
+        int mainT = Math.Clamp(gy - top - screen.Top, 0, screen.Height);
+        int mainR = Math.Clamp(gx + gw + right - screen.Left, 0, screen.Width);
+        int mainB = Math.Clamp(gy + gh + bottom - screen.Top, 0, screen.Height);
+        if (mainR <= mainL || mainB <= mainT) return null;
+
+        int unionL = mainL, unionT = mainT, unionR = mainR, unionB = mainB;
+        if (window.Process != 0)
+        {
+            nint tree = xcb_query_tree_reply(connection, xcb_query_tree(connection, root), 0);
+            if (tree != 0)
+            {
+                try
+                {
+                    int len = xcb_query_tree_children_length(tree);
+                    nint ptr = xcb_query_tree_children(tree);
+                    for (int i = 0; i < len; i++)
+                    {
+                        uint child = (uint)Marshal.ReadInt32(ptr, i * 4);
+                        if (child == id) continue;
+                        nint cAttr = xcb_get_window_attributes_reply(connection, xcb_get_window_attributes(connection, child), 0);
+                        if (cAttr == 0) continue;
+                        byte cMap; bool cOr;
+                        try { cMap = Marshal.ReadByte(cAttr, 26); cOr = Marshal.ReadByte(cAttr, 27) != 0; }
+                        finally { free(cAttr); }
+                        if (cMap != 2) continue;
+                        uint transient = Number(child, "WM_TRANSIENT_FOR", Window) ?? 0;
+                        uint cPid = Number(child, "_NET_WM_PID") ?? 0;
+                        if (transient != id && !(cOr && cPid == window.Process)) continue;
+                        if (!TryGetRootRectLocked(child, out int cx, out int cy, out int cw, out int ch)) continue;
+                        int cl = Math.Clamp(cx - screen.Left, 0, screen.Width);
+                        int ct = Math.Clamp(cy - screen.Top, 0, screen.Height);
+                        int cr = Math.Clamp(cx + cw - screen.Left, 0, screen.Width);
+                        int cb = Math.Clamp(cy + ch - screen.Top, 0, screen.Height);
+                        if (cr <= cl || cb <= ct) continue;
+                        unionL = Math.Min(unionL, cl); unionT = Math.Min(unionT, ct);
+                        unionR = Math.Max(unionR, cr); unionB = Math.Max(unionB, cb);
+                    }
+                }
+                finally { free(tree); }
+            }
+        }
+
+        return new RemoteWindowBounds
+        {
+            X = unionL, Y = unionT, Width = unionR - unionL, Height = unionB - unionT,
+            MainX = mainL, MainY = mainT, MainWidth = mainR - mainL, MainHeight = mainB - mainT,
+            Minimized = false, DesktopWidth = screen.Width, DesktopHeight = screen.Height
+        };
+    }
+
+    private bool TryGetRootRectLocked(uint id, out int x, out int y, out int w, out int h)
+    {
+        x = y = w = h = 0;
+        uint geo = xcb_get_geometry(connection, id);
+        uint pos = xcb_translate_coordinates(connection, id, root, 0, 0);
+        nint size = xcb_get_geometry_reply(connection, geo, 0);
+        nint point = xcb_translate_coordinates_reply(connection, pos, 0);
+        try
+        {
+            if (size == 0 || point == 0 || Marshal.ReadByte(point, 1) == 0) return false;
+            w = (ushort)Marshal.ReadInt16(size, 16);
+            h = (ushort)Marshal.ReadInt16(size, 18);
+            x = Marshal.ReadInt16(point, 12);
+            y = Marshal.ReadInt16(point, 14);
+            return w > 0 && h > 0;
+        }
+        finally { free(point); free(size); }
+    }
+
+    public async Task<(bool Maximized, RemoteWindowBounds? Bounds)> ActivateWindowAsync(
+        DesktopWindow window, bool noMaximize, Func<bool> authorized, CancellationToken token)
+    {
         bool maximize;
         lock (windowGate)
         {
@@ -169,12 +319,13 @@ internal sealed partial class XcbDesktop : IAppWindows
             uint id = CheckTarget(window);
             uint target = Modal(id);
             uint[] allowed = Numbers(id, "_NET_WM_ALLOWED_ACTIONS");
-            maximize = target == id && (allowed.Length == 0 ||
+            maximize = !noMaximize && target == id && (allowed.Length == 0 ||
                 (allowed.Contains(Key("_NET_WM_ACTION_MAXIMIZE_HORZ")) && allowed.Contains(Key("_NET_WM_ACTION_MAXIMIZE_VERT"))));
             token.ThrowIfCancellationRequested();
             if (!authorized()) throw new WindowFailure("access_denied");
             Message(target, Active, 2, 0, Number(root, Active, Window) ?? 0);
             if (maximize) Message(id, State, 1, Key(Horizontal), Key(Vertical), 2);
+            else if (noMaximize) Message(id, State, 0, Key(Horizontal), Key(Vertical), 2);
         }
 
         // 合成器可能延迟数个刷新周期才更新活动属性。只等待结果，不重发抢占前台的消息。
@@ -187,8 +338,6 @@ internal sealed partial class XcbDesktop : IAppWindows
             {
                 Guard();
                 uint id = (uint)window.Handle;
-                // Openbox 还原时会临时将窗口放到采集区外。可见性短暂变化只影响回读，
-                // 不重复激活。销毁通知、标识被复用或授权撤销则立即终止。
                 if (!authorized()) throw new WindowFailure("access_denied");
                 if (!generations.TryGetValue(id, out uint generation) || generation != window.Thread)
                     throw new WindowFailure("window_gone");
@@ -203,9 +352,107 @@ internal sealed partial class XcbDesktop : IAppWindows
                 bool expanded = current == id && states.Contains(Key(Horizontal)) && states.Contains(Key(Vertical));
                 if (current == id && maximize && !expanded && Environment.TickCount64 - start < 550) continue;
                 if (!authorized()) throw new WindowFailure("access_denied");
-                return expanded;
+                return (expanded, ReadBoundsLocked(window));
             }
         } while (Environment.TickCount64 - start < 1500);
         throw new WindowFailure(visible ? "window_focus" : "window_gone");
+    }
+
+    public async Task<RemoteWindowBounds> ResizeAsync(
+        DesktopWindow window, int width, int height, Func<bool> authorized, CancellationToken token)
+    {
+        lock (windowGate)
+        {
+            Guard(true);
+            uint id = CheckTarget(window);
+            if (!authorized()) throw new WindowFailure("access_denied");
+            Message(id, State, 0, Key(Horizontal), Key(Vertical), 2);
+            uint[] extents = Numbers(id, "_NET_FRAME_EXTENTS", Cardinal, 4);
+            int frameW = extents.Length >= 4 ? (int)(extents[0] + extents[1]) : 0;
+            int frameH = extents.Length >= 4 ? (int)(extents[2] + extents[3]) : 0;
+            uint clientW = (uint)Math.Max(64, width - frameW);
+            uint clientH = (uint)Math.Max(64, height - frameH);
+            xcb_configure_window(connection, id, (ushort)(ConfigWidth | ConfigHeight), [clientW, clientH]);
+            xcb_flush(connection);
+        }
+        await Task.Delay(50, token).ConfigureAwait(false);
+        lock (windowGate)
+        {
+            Guard();
+            if (!authorized()) throw new WindowFailure("access_denied");
+            return ReadBoundsLocked(window) ?? throw new WindowFailure("window_gone");
+        }
+    }
+
+    public IDisposable WatchFocusedWindow(DesktopWindow window, Action onMoveStart,
+        Action<RemoteWindowBounds, string>? onUpdated, Action<int>? onCursorChanged)
+    {
+        CancellationTokenSource stop = new();
+        _ = Task.Run(async () =>
+        {
+            RemoteWindowBounds? lastBounds = null;
+            string lastTitle = window.Title;
+            bool dragging = false;
+            try
+            {
+                while (!stop.Token.IsCancellationRequested)
+                {
+                    await Task.Delay(60, stop.Token).ConfigureAwait(false);
+                    RemoteWindowBounds? current;
+                    string title;
+                    bool leftDown = false;
+                    lock (windowGate)
+                    {
+                        try
+                        {
+                            Guard();
+                            current = ReadBoundsLocked(window);
+                            uint id = (uint)window.Handle;
+                            title = current == null ? lastTitle : Text(id, "_NET_WM_NAME", true);
+                            if (string.IsNullOrWhiteSpace(title) && current != null) title = Text(id, "WM_NAME");
+                            nint ptr = xcb_query_pointer_reply(connection, xcb_query_pointer(connection, root), 0);
+                            if (ptr != 0)
+                            {
+                                try { leftDown = ((ushort)Marshal.ReadInt16(ptr, 24) & Button1Mask) != 0; }
+                                finally { free(ptr); }
+                            }
+                        }
+                        catch (Exception) { return; }
+                    }
+                    if (current == null)
+                    {
+                        DesktopScreen scr = desktop.Screen();
+                        onUpdated?.Invoke(new RemoteWindowBounds { Minimized = true, DesktopWidth = scr.Width, DesktopHeight = scr.Height }, lastTitle);
+                        return;
+                    }
+                    bool movedOrigin = lastBounds != null && !current.Minimized && !lastBounds.Minimized &&
+                        (current.MainX != lastBounds.MainX || current.MainY != lastBounds.MainY) &&
+                        current.MainWidth == lastBounds.MainWidth && current.MainHeight == lastBounds.MainHeight;
+                    if (leftDown && movedOrigin && !dragging) { dragging = true; onMoveStart(); }
+                    else if (!leftDown) dragging = false;
+
+                    bool changed = title != lastTitle || lastBounds == null ||
+                        current.X != lastBounds.X || current.Y != lastBounds.Y ||
+                        current.Width != lastBounds.Width || current.Height != lastBounds.Height ||
+                        current.MainX != lastBounds.MainX || current.MainY != lastBounds.MainY ||
+                        current.MainWidth != lastBounds.MainWidth || current.MainHeight != lastBounds.MainHeight ||
+                        current.Minimized != lastBounds.Minimized;
+                    if (changed)
+                    {
+                        lastBounds = current;
+                        lastTitle = title;
+                        onUpdated?.Invoke(current, title);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception) { }
+        });
+        return new StopSubscription(stop);
+    }
+
+    private sealed class StopSubscription(CancellationTokenSource stop) : IDisposable
+    {
+        public void Dispose() { stop.Cancel(); stop.Dispose(); }
     }
 }

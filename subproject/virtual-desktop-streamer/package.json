@@ -2,6 +2,7 @@
   "name": "aasc-virtual-desktop-streamer",
   "private": true,
   "scripts": {
+    "build:dex-keyboard": "bash scripts/build-dex-keyboard.sh",
     "build:office": "node scripts/build-office-transport.cjs",
     "test:office:nat": "node scripts/test-office-nat.cjs",
     "test:office": "cd tools/OfficeTransport && go test -count=1 -timeout 40s -v ./...",

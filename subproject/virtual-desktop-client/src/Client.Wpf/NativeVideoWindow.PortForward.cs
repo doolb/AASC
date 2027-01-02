@@ -179,17 +179,37 @@ public partial class NativeVideoWindow
         return (bytes / (1024d * 1024d)).ToString("F2", CultureInfo.InvariantCulture) + " MiB";
     }
 
+    private void PfDirectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PfLocalPortLabel == null || PfRemoteHostLabel == null || PfRemotePortLabel == null || PfBindAllLabel == null) return;
+        bool reverse = PfDirectionBox?.SelectedIndex == 1;
+        PfLocalPortLabel.Text = reverse ? "本地目标端口（1–65535）" : "本地监听端口（1024–65535）";
+        PfRemoteHostLabel.Text = reverse ? "本地目标 IP（本机回环或私网）" : "远端目标 IP（宿主回环或私网）";
+        PfRemotePortLabel.Text = reverse ? "远端监听端口（1024–65535）" : "远端目标端口（1–65535）";
+        PfBindAllLabel.Text = reverse ? "允许远端局域网访问远端监听（默认仅宿主本机）" : "允许局域网访问本地监听（默认仅本机）";
+    }
+
     private void AddPortForwardRuleClick(object sender, RoutedEventArgs e)
     {
         try
         {
             string proto = PfProtocolBox.SelectedIndex == 1 ? "udp" : "tcp";
+            string direction = PfDirectionBox?.SelectedIndex == 1 ? "reverse" : "forward";
+            bool reverse = direction == "reverse";
             if (!int.TryParse(PfLocalPortBox.Text.Trim(), out int localPort))
-                throw new ArgumentException("请填写有效的本地端口（1024–65535）");
+                throw new ArgumentException(reverse ? "请填写有效的本地目标端口（1–65535）" : "请填写有效的本地监听端口（1024–65535）");
             if (!int.TryParse(PfRemotePortBox.Text.Trim(), out int remotePort))
-                throw new ArgumentException("请填写有效的远端目标端口（1–65535）");
-            if (portForwardRules.Any(r => r.Protocol == proto && r.LocalPort == localPort))
-                throw new ArgumentException($"已存在相同协议和本地端口的规则（{proto.ToUpperInvariant()} {localPort}）");
+                throw new ArgumentException(reverse ? "请填写有效的远端监听端口（1024–65535）" : "请填写有效的远端目标端口（1–65535）");
+            if (reverse)
+            {
+                if (portForwardRules.Any(r => r.IsReverse && r.Protocol == proto && r.RemotePort == remotePort))
+                    throw new ArgumentException($"已存在相同协议和远端监听端口的反向规则（{proto.ToUpperInvariant()} {remotePort}）");
+            }
+            else
+            {
+                if (portForwardRules.Any(r => !r.IsReverse && r.Protocol == proto && r.LocalPort == localPort))
+                    throw new ArgumentException($"已存在相同协议和本地端口的规则（{proto.ToUpperInvariant()} {localPort}）");
+            }
             var rule = PortForwardRule.Normalize(new PortForwardRule(
                 "",
                 PfNameBox.Text,
@@ -198,7 +218,8 @@ public partial class NativeVideoWindow
                 PfBindAllCheck.IsChecked == true,
                 PfRemoteHostBox.Text,
                 remotePort,
-                Enabled: true));
+                Enabled: true,
+                Direction: direction));
             if (portForwardRules.Count >= 32) throw new ArgumentException("每台控制端最多保存 32 条规则");
             if (SavePortForwardRules([.. portForwardRules, rule]))
             {

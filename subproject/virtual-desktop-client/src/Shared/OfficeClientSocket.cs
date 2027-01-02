@@ -27,13 +27,15 @@ internal sealed class OfficeClientSocket : WebSocket
     private ReadOnlyMemory<byte> pending;
     private WebSocketMessageType content;
     internal OfficePath PathInfo => peer.PathInfo;
+    internal bool ExtendedGateway { get; }
 
-    internal OfficeClientSocket(OfficePeer peer, WebSocket signal, HttpMessageInvoker http, Stream route)
+    internal OfficeClientSocket(OfficePeer peer, WebSocket signal, HttpMessageInvoker http, Stream route, bool extendedGateway = false)
     {
         this.peer = peer;
         this.signal = signal;
         this.http = http;
         this.route = route;
+        ExtendedGateway = extendedGateway;
         watcher = ObserveAsync();
     }
 

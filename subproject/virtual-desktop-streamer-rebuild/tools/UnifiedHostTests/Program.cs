@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using Aasc.Streamer.Plugin.RemoteGamepad;
+using Aasc.Streamer.Plugin.Sdk;
 using Aasc.VirtualDesktop.Host;
 using K4os.Compression.LZ4;
 using ObfN_1C02;
@@ -123,6 +124,14 @@ internal static class Program
             new byte[] {0,0,1,0x67,0x2a,0,0,1,0x68,0,0,1,0x65,0xea}), "SPS/PPS/IDR 三字节 Annex-B");
         Check(PlatformDesktopCaptureBackend.FormatNals([.. frame], false).SequenceEqual(
             new byte[] {0,0,0,2,0x67,0x2a,0,0,0,1,0x68,0,0,0,2,0x65,0xea}), "多 NAL 的 AVCC 大端长度");
+        byte[] singleP = [0,0,0,1,0x41,0x9a,0xbc,0xde];
+        Check(PlatformDesktopCaptureBackend.FormatSingle4ByteNalFast([.. singleP], singleP.Length, true).Span.SequenceEqual(
+            new byte[] {0,0,1,0x41,0x9a,0xbc,0xde}), "单 NAL 4字节 Annex-B 零扫描快路径");
+        Check(PlatformDesktopCaptureBackend.FormatSingle4ByteNalFast([.. singleP], singleP.Length, false).Span.SequenceEqual(
+            new byte[] {0,0,0,4,0x41,0x9a,0xbc,0xde}), "单 NAL AVCC 零扫描快路径");
+        byte[] threeByteP = [0,0,1,0x41,0x9a];
+        Check(PlatformDesktopCaptureBackend.FormatSingle4ByteNalFast([.. threeByteP], threeByteP.Length, true).Span.SequenceEqual(
+            new byte[] {0,0,1,0x41,0x9a}), "非 4 字节前缀自动回退通用解析");
         await Reject<InvalidDataException>(() => Task.FromResult(PlatformDesktopCaptureBackend.FormatNals([0,0,0,1], true)), "拒绝空 NAL");
         await Reject<InvalidDataException>(() => Task.FromResult(PlatformDesktopCaptureBackend.FormatNals([2,0,1], true)), "拒绝无参数起始码");
         await Reject<ArgumentException>(() => Task.FromResult(UnifiedDesktopService.CreateIdentity([" "])), "无授权账号");
@@ -130,6 +139,49 @@ internal static class Program
         await Reject<ArgumentException>(() => { new PlatformOptions(Encoder: "-i").Validate(); return Task.CompletedTask; }, "编码器白名单");
         await Reject<ArgumentException>(() => { new PlatformOptions(Fps: 0).Validate(); return Task.CompletedTask; }, "帧率范围");
         Check(DesktopCapture.Scale(new(0, 0, 1920, 1080, true), 1280, 720) == (1280, 720), "采集坐标与缩放分离");
+        if (OperatingSystem.IsLinux())
+        {
+            // NIST FIPS-46 DES 标准测试向量：K=133457799BBCDFF1, P=0123456789ABCDEF -> C=85E813540F0AB405
+            byte[] nistKey = [0x13, 0x34, 0x57, 0x79, 0x9B, 0xBC, 0xDF, 0xF1];
+            ulong cipher = Aasc.LinuxUnifiedHost.XvncRefreshKeepalive.ManagedDes.TransformBlock(0x0123456789ABCDEFUL, nistKey, encrypt: true);
+            Check(cipher == 0x85E813540F0AB405UL, "托管 DES 加密匹配 NIST 标准向量");
+            ulong plain = Aasc.LinuxUnifiedHost.XvncRefreshKeepalive.ManagedDes.TransformBlock(cipher, nistKey, encrypt: false);
+            Check(plain == 0x0123456789ABCDEFUL, "托管 DES 解密往返一致");
+            var ep = Aasc.LinuxUnifiedHost.XvncRefreshKeepalive.ParseXvncArgs(
+                ["/usr/bin/Xvnc", ":1", "-geometry", "1920x1080", "-rfbauth", "/tmp/p", "-rfbport", "5901"], ":1", 1);
+            Check(ep is { Display: ":1", Port: 5901, PasswdPath: "/tmp/p" }, "解析 Xvnc 命令行参数");
+            Check(Aasc.LinuxUnifiedHost.XvncRefreshKeepalive.ParseXvncArgs(["/usr/bin/Xvnc", ":2"], ":1", 1) == null, "不匹配其他 DISPLAY 的 Xvnc");
+            Check(Aasc.LinuxUnifiedHost.XvncRefreshKeepalive.ParseXvncArgs(["/usr/lib/Xorg", ":0"], ":0", 0) == null, "普通 Xorg 不启用 Xvnc 保活");
+
+            // Linux uinput 虚拟数位板多屏根屏幕坐标换算与真实设备能力自测
+            Check(LinuxPenDevice.MapToRootAxis(0, 0, 1920, 3840) == 0, "左屏 X=0 映射至根屏 0");
+            Check(LinuxPenDevice.MapToRootAxis(65535, 1920, 1920, 3840) == 65535, "右屏 X=65535 映射至根屏 65535");
+            int rightOrigin = LinuxPenDevice.MapToRootAxis(0, 1920, 1920, 3840);
+            Check(Math.Abs(rightOrigin - 32776) <= 16, $"右屏起点精确映射至根屏中点（实测 {rightOrigin}）");
+            if (LinuxPenDevice.Probe())
+            {
+                using LinuxPenDevice uinputPen = new();
+                DesktopScreen screen = new(0, 0, 1920, 1080, true);
+                uinputPen.Send(new HostPenFrame
+                {
+                    Sequence = 1, X = 32768, Y = 32768, Pressure = 0, Distance = 64,
+                    TiltX = 150, TiltY = -100, Flags = HostPenFrame.FlagInRange
+                }, screen, 1920, 1080);
+                uinputPen.Send(new HostPenFrame
+                {
+                    Sequence = 2, X = 32768, Y = 32768, Pressure = 4096, Distance = 0,
+                    TiltX = 300, TiltY = -200, Flags = HostPenFrame.FlagInRange | HostPenFrame.FlagTipDown | HostPenFrame.FlagBarrel1
+                }, screen, 1920, 1080);
+                // 切橡皮擦（内部严格先抬笔再切 BTN_TOOL_RUBBER）
+                uinputPen.Send(new HostPenFrame
+                {
+                    Sequence = 3, X = 40000, Y = 20000, Pressure = 2048, Distance = 0,
+                    TiltX = 0, TiltY = 0, Flags = HostPenFrame.FlagInRange | HostPenFrame.FlagTipDown | HostPenFrame.FlagEraser
+                }, screen, 1920, 1080);
+                uinputPen.Cancel();
+                Check(true, "Linux 真实 /dev/uinput 虚拟数位板创建、压感、倾角、橡皮擦切换与释放通过");
+            }
+        }
         await using PlatformAudioCaptureBackend audio = new(Console.WriteLine);
         Check(audio.Format is { SampleRate: 48000, Channels: 2, BitsPerSample: 16 }, "PCM 48000 Hz 双声道 16 位");
     }

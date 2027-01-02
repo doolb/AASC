@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -18,6 +19,14 @@ public static class OriginalTlsGateway
     private static readonly UTF8Encoding Utf8=new(false,true);
     public static async Task<int> Run(string[] args, CancellationToken serverStop = default, Action? ready = null, Action<Exception>? failure = null)
     {
+        bool nativeOnly=args.Length>0 && args[0]=="--native-gateway";
+        // 独立模式只给出主机证书、访问策略和目标配置，不读取原有插件密钥。
+        if(nativeOnly) {
+            if(args.Length is not (7 or 10))return 2;
+            args=[..args[..3],args[2],..args[3..7],"-",..args[7..]];
+        }
+        string? nativeConfig=nativeOnly?args[7]:Environment.GetEnvironmentVariable("VD_NATIVE_TARGETS");
+        if(!string.IsNullOrWhiteSpace(nativeConfig) && !Path.IsPathFullyQualified(nativeConfig))return 2;
         if(args.Length is not (9 or 11 or 12) || !IPAddress.TryParse(args[1],out var address) || !IsLocal(address) || !int.TryParse(args[2],out int port) || port<1024 || port>65535 || !int.TryParse(args[3],out int pluginPort) || pluginPort<1024 || pluginPort>65535)return 2;
         if(!Path.IsPathFullyQualified(args[4]) || !Path.IsPathFullyQualified(args[5]) || !Path.IsPathFullyQualified(args[7]))return 2;
         bool allowRelayAuthorized=string.Equals(args[6].Trim(),"relay",StringComparison.OrdinalIgnoreCase);
@@ -36,9 +45,12 @@ public static class OriginalTlsGateway
         // 被 WPF 直接托管时沿用进程的取消令牌，控制台处理器仅供独立命令行使用。
         ConsoleCancelEventHandler handler=(_,eventArgs)=>{eventArgs.Cancel=true;stop.Cancel();};
         if(!serverStop.CanBeCanceled)Console.CancelKeyPress+=handler;
+        using var terminate=!serverStop.CanBeCanceled && !OperatingSystem.IsWindows()?
+            PosixSignalRegistration.Create(PosixSignal.SIGTERM,ctx=>{ctx.Cancel=true;stop.Cancel();}):null;
         try {
             using var grants=args.Length>=11?OriginalConnectionGrant.Load(args[9],args[10]):null;
-            string password=ReadSecret(args[5],4096);string token=ReadSecret(args[7],65536);
+            string password=ReadSecret(args[5],4096);string token=nativeOnly?"":ReadSecret(args[7],65536);
+            if(nativeOnly)NativeConfig.Load(nativeConfig!);
             var certificateFile=new FileInfo(args[4]);if(!certificateFile.Exists || certificateFile.Length<1 || certificateFile.Length>1024*1024)return 2;
             using var serverCert=X509CertificateLoader.LoadPkcs12FromFile(args[4],password,VirtualDesktopClient.Shared.RelayDirectoryClient.TlsKeyStorageFlags);
             if(!serverCert.HasPrivateKey || serverCert.NotBefore.ToUniversalTime()>DateTime.UtcNow || serverCert.NotAfter.ToUniversalTime()<DateTime.UtcNow)return 2;
@@ -54,7 +66,7 @@ public static class OriginalTlsGateway
                     var client=await listener.AcceptTcpClientAsync(stop.Token);
                     if(client.Client.RemoteEndPoint is not IPEndPoint remoteEndpoint || !IsLocal(remoteEndpoint.Address)){client.Dispose();continue;}
                     if(!sessionSlots.Wait(0)){client.Dispose();continue;}
-                    var task=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token);}catch(Exception error)when(!stop.IsCancellationRequested){failure?.Invoke(error);}catch(Exception)when(stop.IsCancellationRequested){}finally{client.Dispose();sessionSlots.Release();}});
+                    var task=Task.Run(async()=>{try{await Serve(client,address,port,pluginPort,serverCert,pins,allowRelayAuthorized,token,allowedOrigin,grants,args.Length==12?args[11]:null,args.Length>=11?args[10]:"",stop.Token,nativeConfig,nativeOnly);}catch(Exception error)when(!stop.IsCancellationRequested){failure?.Invoke(error);}catch(Exception)when(stop.IsCancellationRequested){}finally{client.Dispose();sessionSlots.Release();}});
                     lock(activeGate){activeTasks.RemoveAll(t=>t.IsCompleted);activeTasks.Add(task);}
                 }
             } finally {stop.Cancel();listener.Stop();Task[] pending;lock(activeGate)pending=activeTasks.ToArray();if(pending.Length>0)try{await Task.WhenAll(pending);}catch(Exception){}}
@@ -64,7 +76,7 @@ public static class OriginalTlsGateway
         finally {if(!serverStop.CanBeCanceled)Console.CancelKeyPress-=handler;}
     }
 
-    private static async Task Serve(TcpClient client,IPAddress address,int port,int pluginPort,X509Certificate2 serverCert,byte[][] pins,bool allowRelayAuthorized,string token,string allowedOrigin,OriginalConnectionGrant? grants,string? watchFile,string host,CancellationToken serverStop)
+    private static async Task Serve(TcpClient client,IPAddress address,int port,int pluginPort,X509Certificate2 serverCert,byte[][] pins,bool allowRelayAuthorized,string token,string allowedOrigin,OriginalConnectionGrant? grants,string? watchFile,string host,CancellationToken serverStop,string? nativeConfig,bool nativeOnly)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(serverStop);
         using var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);handshake.CancelAfter(TimeSpan.FromSeconds(10));
@@ -72,7 +84,10 @@ public static class OriginalTlsGateway
         await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions{
             ServerCertificate=serverCert,ClientCertificateRequired=true,EnabledSslProtocols=SslProtocols.Tls12|SslProtocols.Tls13,CertificateRevocationCheckMode=X509RevocationMode.NoCheck
         },handshake.Token);
-        await Upgrade(ssl,address,port,serverCert,allowedOrigin,handshake.Token);
+        bool native=false;
+        await Upgrade(ssl,address,port,serverCert,allowedOrigin,handshake.Token,native:
+            string.IsNullOrWhiteSpace(nativeConfig)?null:()=>native=true);
+        if(nativeOnly && !native)throw new InvalidDataException("native_only");
         using var remote=WebSocket.CreateFromStream(ssl,true,null,TimeSpan.FromSeconds(20));
         using var remoteIdentity=X509CertificateLoader.LoadCertificate(ssl.RemoteCertificate!.GetRawCertData());
         string controller=Convert.ToHexString(SHA256.HashData(remoteIdentity.RawData)).ToLowerInvariant();
@@ -82,9 +97,10 @@ public static class OriginalTlsGateway
         if(grants!=null){
             string challenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
             string forwardChallenge=OriginalConnectionGrant.Encode(RandomNumberGenerator.GetBytes(32));
-            // 原客户端仍读取原有挑战字段。办公要求双向身份、实时撤权和配套传输进程同时可用。
+            // 原客户端仍读取原有挑战字段。办公要求双向身份、实时撤权和配套传输进程同时可用；officeExtended 表示已放行单窗口与远程分辨率匹配命令。
             int officeVersion=watchFile!=null && VirtualDesktopClient.Shared.OfficePeer.Installed ? 1 : 0;
-            await Send(remote,new{type="gateway.challenge",protocol=1,challenge,forwardChallenge,officeVersion},null,handshake.Token);
+            bool officeExtended=officeVersion==1;
+            await Send(remote,new{type="gateway.challenge",protocol=1,challenge,forwardChallenge,officeVersion,officeExtended},null,handshake.Token);
             using var request=JsonDocument.Parse(await Receive(remote,handshake.Token));var auth=request.RootElement;
             if(auth.ValueKind!=JsonValueKind.Object || !auth.TryGetProperty("type",out var kind) || kind.GetString()!="gateway.authenticate" || !auth.TryGetProperty("token",out var grant) || grant.ValueKind!=JsonValueKind.String || !grants.Verify(grant.GetString()??"",controller,challenge,out expiresAt))throw new InvalidDataException("grant_rejected");
             if(auth.TryGetProperty("office",out var requested)){
@@ -96,6 +112,12 @@ public static class OriginalTlsGateway
         }
         using var authorization=grants==null?null:new OriginalAuthorization(grants,controller,expiresAt);
         if(watchFile!=null)await authorization!.StartWatchAsync(watchFile,host,handshake.Token);
+        if(native) {
+            if(officeMode!=null || (grants!=null && watchFile==null))throw new UnauthorizedAccessException();
+            await NativeGateway.ServeAsync(remote,address,nativeConfig!,controller,authorization,watchFile,
+                remoteIdentity.NotAfter.ToUniversalTime(),serverCert.NotAfter.ToUniversalTime(),lifetime.Token);
+            return;
+        }
         if(officeMode!=null){
             // 只使用逐项授权的本机业务会话。此分支不创建下方的管理连接、协议代理或端口转发。
             await OfficeGateway.ServeAsync(remote,pluginPort,authorization!,grants!,watchFile!,controller,
@@ -108,20 +130,24 @@ public static class OriginalTlsGateway
         using var pluginSend=new SemaphoreSlim(1,1);
         await Send(plugin,new{type="session.authenticate",protocol=2,token},pluginSend,handshake.Token);
         string? originalAccount=null;
-        bool pluginChannel=false,pluginForwardSupported=false;
+        bool pluginChannel=false,pluginForwardSupported=false,pluginQuicSupported=false;
         using(var hello=JsonDocument.Parse(await Receive(plugin,handshake.Token))) {
             if(hello.RootElement.GetProperty("type").GetString()!="session.ready" || !hello.RootElement.TryGetProperty("originalTunnel",out var allowed) || !allowed.GetBoolean())throw new InvalidDataException("original_not_available");
             pluginChannel=hello.RootElement.TryGetProperty("originalTunnelPlugin",out var plug) && plug.ValueKind==JsonValueKind.True;
             pluginForwardSupported=hello.RootElement.TryGetProperty("originalTunnelForward",out var fwd) && fwd.ValueKind==JsonValueKind.True;
+            pluginQuicSupported=hello.RootElement.TryGetProperty("originalTunnelQuic",out var quic) && quic.ValueKind==JsonValueKind.True;
             if(hello.RootElement.TryGetProperty("originalAccount",out var acct) && acct.ValueKind==JsonValueKind.String){
                 string text=(acct.GetString()??"").Trim();
                 if(text.Length is >=1 and <=128 && !text.Any(char.IsControl))originalAccount=text;
             }
         }
-        bool portForward=forwardAuthorized && pluginForwardSupported;
-        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持 RTT 探针、Opus、1 MiB 测速限流、受控插件通道与受控端口转发。
-        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward},null,handshake.Token);
-        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward},null,handshake.Token);
+        // 通用转发由独立插件进程处理，无法看到本轮 ADB 端点。共用入口存在手机时关闭这项能力。
+        bool portForward=forwardAuthorized && pluginForwardSupported &&
+            (string.IsNullOrWhiteSpace(nativeConfig) || !NativeConfig.Load(nativeConfig).HasPhones);
+        bool quicTunnel=pluginQuicSupported && VirtualDesktopClient.Shared.OfficePeer.Installed;
+        // 仅在远端完成 mTLS 与 Relay 短期授权验签后，在端到端 TLS 通道内安全下发宿主原厂账号（不经 Relay 目录暴露），并声明支持 RTT 探针、Opus、1 MiB 测速限流、受控插件通道、受控端口转发及双栈 QUIC 隧道。
+        if(originalAccount!=null)await Send(remote,new{type="gateway.ready",protocol=2,account=originalAccount,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward,quicTunnel},null,handshake.Token);
+        else await Send(remote,new{type="gateway.ready",protocol=2,rttProbe=true,audioOpus=true,inputBitrateCap=true,pluginChannel,portForward,forwardOnly=portForward,quicTunnel},null,handshake.Token);
         var session=new GatewaySessionState();int messages=0;bool ending=false;
         var incoming=Task.Run(async()=>{
             while(!lifetime.IsCancellationRequested) {
@@ -153,8 +179,10 @@ public static class OriginalTlsGateway
                         bool enablePlugin=pluginChannel && root.TryGetProperty("enablePlugin",out var ep) && ep.ValueKind==JsonValueKind.True;
                         bool wantForwardOnly=root.TryGetProperty("forwardOnly",out var fo) && fo.ValueKind==JsonValueKind.True;
                         bool enableForward=portForward && (wantForwardOnly || (root.TryGetProperty("enableForward",out var ef) && ef.ValueKind==JsonValueKind.True));
+                        string? transport=quicTunnel && root.TryGetProperty("transport",out var tr) && tr.ValueKind==JsonValueKind.String && string.Equals(tr.GetString(),"quic",StringComparison.OrdinalIgnoreCase)?"quic":null;
+                        bool turnTcp=turnController!=null && root.TryGetProperty("turnTcp",out var tt) && tt.ValueKind==JsonValueKind.True;
                         if(wantForwardOnly && !portForward){await Send(remote,new{type="operation.error",id,error="forward_not_authorized"},remoteSend,lifetime.Token);return;}
-                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController,enablePlugin=!wantForwardOnly && enablePlugin,enableForward,forwardOnly=wantForwardOnly},pluginSend,lifetime.Token);break;
+                        session.ActiveId=id;await Send(plugin,new{type,id,data=offer.GetString(),originalBind=mediaBind.ToString(),turnController,turnTcp,transport,enablePlugin=!wantForwardOnly && enablePlugin,enableForward,forwardOnly=wantForwardOnly},pluginSend,lifetime.Token);break;
                     case "rtc.original.ice":
                         if(session.ActiveId!=id || !root.TryGetProperty("data",out var ice) || ice.ValueKind!=JsonValueKind.String || string.IsNullOrEmpty(ice.GetString()) || ice.GetString()!.Length>65536)throw new InvalidDataException("invalid_gateway_ice");
                         await Send(plugin,new{type,id,data=ice.GetString()},pluginSend,lifetime.Token);break;

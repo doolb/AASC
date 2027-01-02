@@ -5,7 +5,11 @@ using System.Text.Json;
 
 namespace VirtualDesktopClient.Shared;
 
-/// <summary>单条 TCP / UDP 端口转发规则；仅包含本地监听与远端宿主机/局域网目标，不含任何凭据。</summary>
+/// <summary>
+/// 单条 TCP / UDP 端口转发规则（支持正向「远端→本地」与反向「本地→远端」），不含任何凭据。
+/// 正向（Direction="forward"）：本机监听 LocalPort → 远端宿主访问 RemoteHost:RemotePort。
+/// 反向（Direction="reverse"）：远端宿主监听 RemotePort → 本机控制端访问 RemoteHost(本地目标 IP):LocalPort。
+/// </summary>
 internal sealed record PortForwardRule(
     string Id,
     string Name,
@@ -14,25 +18,55 @@ internal sealed record PortForwardRule(
     bool BindAll,
     string RemoteHost,
     int RemotePort,
-    bool Enabled = true)
+    bool Enabled = true,
+    string Direction = "forward")
 {
-    internal string ListenDisplay => (BindAll ? "0.0.0.0" : "127.0.0.1") + ":" + LocalPort;
-    internal string TargetDisplay => (RemoteHost.Contains(':') ? "[" + RemoteHost + "]" : RemoteHost) + ":" + RemotePort;
+    internal bool IsReverse => string.Equals(Direction, "reverse", StringComparison.OrdinalIgnoreCase);
+
+    internal string ListenDisplay => IsReverse
+        ? "远端 " + (BindAll ? "0.0.0.0" : "127.0.0.1") + ":" + RemotePort
+        : (BindAll ? "0.0.0.0" : "127.0.0.1") + ":" + LocalPort;
+
+    internal string TargetDisplay
+    {
+        get
+        {
+            string formattedHost = RemoteHost.Contains(':') ? "[" + RemoteHost + "]" : RemoteHost;
+            return IsReverse
+                ? "本地 " + formattedHost + ":" + LocalPort
+                : formattedHost + ":" + RemotePort;
+        }
+    }
+
     internal string Summary => (string.IsNullOrWhiteSpace(Name) ? "" : Name + " · ") +
+        (IsReverse ? "反向 " : "") +
         $"{Protocol.ToUpperInvariant()} {ListenDisplay} → {TargetDisplay}";
 
     internal static PortForwardRule Normalize(PortForwardRule raw)
     {
         string proto = (raw.Protocol ?? "tcp").Trim().ToLowerInvariant();
         if (proto is not ("tcp" or "udp")) throw new ArgumentException("协议仅支持 tcp 或 udp");
-        if (raw.LocalPort is < 1024 or > 65535) throw new ArgumentException("本地监听端口必须在 1024–65535 之间");
-        if (raw.RemotePort is < 1 or > 65535) throw new ArgumentException("远端目标端口必须在 1–65535 之间");
+        string dir = string.IsNullOrWhiteSpace(raw.Direction) ? "forward" : raw.Direction.Trim().ToLowerInvariant();
+        if (dir is not ("forward" or "reverse")) throw new ArgumentException("转发方向仅支持 forward 或 reverse");
+        bool reverse = dir == "reverse";
+        if (reverse)
+        {
+            if (raw.RemotePort is < 1024 or > 65535) throw new ArgumentException("远端监听端口必须在 1024–65535 之间");
+            if (raw.LocalPort is < 1 or > 65535) throw new ArgumentException("本地目标端口必须在 1–65535 之间");
+        }
+        else
+        {
+            if (raw.LocalPort is < 1024 or > 65535) throw new ArgumentException("本地监听端口必须在 1024–65535 之间");
+            if (raw.RemotePort is < 1 or > 65535) throw new ArgumentException("远端目标端口必须在 1–65535 之间");
+        }
         string host = (raw.RemoteHost ?? "").Trim();
         if (!IsAllowedTargetIp(host, proto == "udp", out var ip) || ip == null)
-            throw new ArgumentException("远端目标仅允许宿主机本机（127.0.0.1/::1）或宿主机局域网私网 IP（10/8、172.16/12、192.168/16、fc00::/7、fe80::/10）");
+            throw new ArgumentException(reverse
+                ? "本地目标仅允许本机回环（127.0.0.1/::1）或局域网私网 IP（10/8、172.16/12、192.168/16、fc00::/7、fe80::/10）"
+                : "远端目标仅允许宿主机本机（127.0.0.1/::1）或宿主机局域网私网 IP（10/8、172.16/12、192.168/16、fc00::/7、fe80::/10）");
         string cleanName = new string((raw.Name ?? "").Trim().Where(c => !char.IsControl(c)).Take(48).ToArray());
         string id = string.IsNullOrWhiteSpace(raw.Id) ? Guid.NewGuid().ToString("N")[..12] : raw.Id.Trim();
-        return new PortForwardRule(id, cleanName, proto, raw.LocalPort, raw.BindAll, ip.ToString(), raw.RemotePort, raw.Enabled);
+        return new PortForwardRule(id, cleanName, proto, raw.LocalPort, raw.BindAll, ip.ToString(), raw.RemotePort, raw.Enabled, dir);
     }
 
     internal static bool IsAllowedTargetIp(string host, bool isUdp, out IPAddress? normalized)

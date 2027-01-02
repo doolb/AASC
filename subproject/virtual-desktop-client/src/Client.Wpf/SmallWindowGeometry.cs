@@ -25,8 +25,8 @@ internal readonly record struct SmallWindowGeometry(double Aspect)
         return (width, width / Aspect);
     }
 
-    // WM_NCHITTEST 的四边和四角依次使用 HTLEFT 到 HTBOTTOMRIGHT。上沿只留一小段供本地拖动。
-    internal static int HitTest(SmallWindowRect bounds, int screenX, int screenY, double dpi)
+    // WM_NCHITTEST 的四边和四角依次使用 HTLEFT 到 HTBOTTOMRIGHT。上沿仅在 allowTopCaption 为真时留出拖动段。
+    internal static int HitTest(SmallWindowRect bounds, int screenX, int screenY, double dpi, bool allowTopCaption = true)
     {
         int x = screenX - bounds.Left, y = screenY - bounds.Top;
         if (x < 0 || x >= bounds.Width || y < 0 || y >= bounds.Height) return 0;
@@ -34,8 +34,11 @@ internal readonly record struct SmallWindowGeometry(double Aspect)
         int side = x < border ? -1 : x >= bounds.Width - border ? 1 : 0;
         if (y < border)
         {
-            int span = (int)Math.Ceiling(MoveWidth * dpi);
-            if (side == 0 && x >= (bounds.Width - span) / 2 && x < (bounds.Width + span) / 2) return Caption;
+            if (allowTopCaption)
+            {
+                int span = (int)Math.Ceiling(MoveWidth * dpi);
+                if (side == 0 && x >= (bounds.Width - span) / 2 && x < (bounds.Width + span) / 2) return Caption;
+            }
             return side switch { -1 => 13, 1 => 14, _ => 12 };
         }
         if (y >= bounds.Height - border)

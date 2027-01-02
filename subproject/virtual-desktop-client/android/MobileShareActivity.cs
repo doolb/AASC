@@ -36,6 +36,15 @@ public sealed partial class MobileShareActivity : Activity
         var body=ui.Column();scroll.AddView(body);SetContentView(scroll);
         body.SetPadding(ui.Dp(14),ui.Dp(14),ui.Dp(14),ui.Dp(22));body.SetBackgroundColor(Color.ParseColor(ClientUi.Background));
         body.AddView(ui.Text("共享本机",23,ClientUi.Brand));
+        body.AddView(ui.Button("公网 UDP 转发本机 ADB（推荐 · 免内网电脑）",()=>{
+            if(link!=null){status.Text="请先结束浏览器共享";return;}
+            StartActivity(new Intent(this,typeof(PhoneAdbRelayActivity)));
+        },true));
+        body.AddView(ui.Button("主动共享给 VD · 旧局域网网关",()=>{
+            if(link!=null){status.Text="请先结束浏览器共享";return;}
+            StartActivity(new Intent(this,typeof(MobileLanActivity)));
+        }));
+        body.AddView(ui.Text("或通过浏览器邀请共享",16));
         status=ui.Text("等待邀请。请在接收电脑的本机管理页创建邀请。",15,ClientUi.Brand);
         status.AccessibilityLiveRegion=AccessibilityLiveRegion.Polite;body.AddView(status);
         stop=ui.Button("停止共享",()=>FinishSession("已停止共享"));body.AddView(stop);

@@ -4,10 +4,16 @@ using VirtualDesktop.Interfaces;
 namespace Aasc.VirtualDesktop.Host;
 
 /// <summary>Linux 入口和 Windows 壳只管理配置和生命周期。两端按同一顺序创建单次会话并回收资源。</summary>
-public sealed class UnifiedDesktopService(HostIdentity identity, PlatformOptions options, Action<string> report, bool preflight = false)
+public sealed class UnifiedDesktopService(HostIdentity identity, PlatformOptions options, Action<string> report,
+    bool preflight = false, Func<bool>? canSwitchX11Display = null, Func<bool>? cycleX11Display = null,
+    Func<IDisposable?>? onSessionActive = null)
 {
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private OriginalControlSessionHandler? activeSession;
     public Task Ready => ready.Task;
+
+    /// <summary>外部切换 X11 DISPLAY 后通知当前活动原协议会话无断线热重启视频与输入。</summary>
+    public void NotifyDisplaySwitched() => Volatile.Read(ref activeSession)?.RequestDisplayReload();
 
     public static HostIdentity CreateIdentity(IEnumerable<string> accounts, bool encrypted = true)
     {
@@ -65,7 +71,8 @@ public sealed class UnifiedDesktopService(HostIdentity identity, PlatformOptions
             : new() { Identity = identity };
         await using UnifiedProtocolHost host = new(endpoints, inputBackend: input);
         OriginalControlSessionHandler handler = new(host, video, audio, input, report,
-            options.Monitor, options.Fps, options.Kbps, options.Clipboard, options.Measure);
+            options.Monitor, options.Fps, options.Kbps, options.Clipboard, options.Measure,
+            canSwitchX11Display, cycleX11Display);
         TaskCompletionSource<IPAddress> knocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
         host.DiscoveryClientKnockReceived += (_, args) => knocked.TrySetResult(args.PeerAddress);
         await host.StartAsync(cancel).ConfigureAwait(false);
@@ -75,6 +82,9 @@ public sealed class UnifiedDesktopService(HostIdentity identity, PlatformOptions
         if (!knocked.Task.IsCompletedSuccessfully) throw new IOException("discovery_interrupted");
         IPAddress peer = await knocked.Task.ConfigureAwait(false);
         report($"knock peer={peer}");
-        await handler.RunAsync(peer, cancel).ConfigureAwait(false);
+        using IDisposable? activeLease = onSessionActive?.Invoke();
+        Volatile.Write(ref activeSession, handler);
+        try { await handler.RunAsync(peer, cancel).ConfigureAwait(false); }
+        finally { Interlocked.CompareExchange(ref activeSession, null, handler); }
     }
 }

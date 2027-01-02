@@ -1,1 +1,27 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Using Include="System.IO"/><Compile Include="../../src/Client.Wpf/Media/D3D11VideoHost.cs" Link="D3D11VideoHost.cs"/><Compile Include="../../src/Client.Wpf/Media/VideoViewport.cs" Link="VideoViewport.cs"/><Compile Include="../../src/Client.Wpf/Media/VideoFrameLayout.cs" Link="VideoFrameLayout.cs"/><PackageReference Include="Vortice.MediaFoundation" Version="3.8.3"/><PackageReference Include="Vortice.Direct3D11" Version="3.8.3"/></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO"/>
+    <!-- 独立编译与客户端相同的画面处理代码，关闭增强时不需要外部插帧资源。 -->
+    <Compile Include="../../src/Client.Wpf/Media/D3D11VideoHost.cs" Link="D3D11VideoHost.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/VideoViewport.cs" Link="VideoViewport.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/VideoFrameLayout.cs" Link="VideoFrameLayout.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/VideoDiagnostic.cs" Link="VideoDiagnostic.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/NativeFrameGeneration.cs" Link="NativeFrameGeneration.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/NativeLs1Scaling.cs" Link="NativeLs1Scaling.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/FrameGenerationPacer.cs" Link="FrameGenerationPacer.cs"/>
+    <Compile Include="../../src/Client.Wpf/Media/FrameInterpolationScheduler.cs" Link="FrameInterpolationScheduler.cs"/>
+    <Compile Include="../../src/Client.Wpf/SmallWindowGeometry.cs" Link="SmallWindowGeometry.cs"/>
+    <Compile Include="../../src/Shared/OfficeWire.cs" Link="OfficeWire.cs"/>
+    <Compile Include="../../src/Shared/SingleWindowGeometry.cs" Link="SingleWindowGeometry.cs"/>
+    <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3"/>
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3"/>
+  </ItemGroup>
+</Project>

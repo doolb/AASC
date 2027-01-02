@@ -11,7 +11,7 @@ namespace VirtualDesktopClient;
 
 public partial class NativeVideoWindow
 {
-    private sealed record WindowsPreferences(bool Dark=false,double Zoom=1,bool RelativeMouse=false,int Slot=0,bool SyncClipboard=true,int PointerRate=100,bool HideUnlocked=false);
+    private sealed record WindowsPreferences(bool Dark=false,double Zoom=1,bool RelativeMouse=false,int Slot=0,bool SyncClipboard=true,int PointerRate=100,bool HideUnlocked=false,bool AutoMatchDisplay=false);
     private readonly string windowsPreferences=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AASC","VDClient","windows.json");
     private bool darkTheme,windowsToolsReady;
     private double uiZoom=1;
@@ -24,7 +24,7 @@ public partial class NativeVideoWindow
             StackPanel panel=new();panel.Children.Add(new TextBlock{Text=label});panel.Children.Add(value);panel.Children.Add(bar);panel.Children.Add(detail);
             Border card=new(){Child=panel,Padding=new Thickness(12),Margin=new Thickness(0,4,0,4),CornerRadius=new CornerRadius(9)};card.SetResourceReference(Border.BackgroundProperty,"ColorE8F2FF");MetricCards.Children.Add(card);metricCards[key]=(value,bar,detail);
         }
-        try{if(File.Exists(windowsPreferences)){WindowsPreferences? settings=JsonSerializer.Deserialize<WindowsPreferences>(File.ReadAllText(windowsPreferences));if(settings!=null){darkTheme=settings.Dark;uiZoom=double.IsFinite(settings.Zoom)?Math.Clamp(settings.Zoom,0.75,1.5):1;relativeMouse=settings.RelativeMouse;GamepadInput.Slot=(uint)Math.Clamp(settings.Slot,0,3);syncClipboard=settings.SyncClipboard;PointerSpeed.Value=PointerMotion.Speed(settings.PointerRate);HideAfterUnlock.IsChecked=settings.HideUnlocked;}}}
+        try{if(File.Exists(windowsPreferences)){WindowsPreferences? settings=JsonSerializer.Deserialize<WindowsPreferences>(File.ReadAllText(windowsPreferences));if(settings!=null){darkTheme=settings.Dark;uiZoom=double.IsFinite(settings.Zoom)?Math.Clamp(settings.Zoom,0.75,1.5):1;relativeMouse=settings.RelativeMouse;GamepadInput.Slot=(uint)Math.Clamp(settings.Slot,0,3);syncClipboard=settings.SyncClipboard;PointerSpeed.Value=PointerMotion.Speed(settings.PointerRate);HideAfterUnlock.IsChecked=settings.HideUnlocked;autoMatchLocalScreen=settings.AutoMatchDisplay;}}}
         catch(Exception){SetStatus("Windows 偏好读取失败，使用默认设置");}
         GamepadSlot.SelectedIndex=(int)GamepadInput.Slot;RelativeMode.IsChecked=relativeMouse;AbsoluteMode.IsChecked=!relativeMouse;SyncClipboardToggle.IsChecked=syncClipboard;ApplyTheme();ApplyZoom();UpdateTextClipboardControls();windowsToolsReady=true;
         TouchPad.LostKeyboardFocus+=(_,_)=>ReleaseInput();
@@ -32,7 +32,7 @@ public partial class NativeVideoWindow
     }
     private void SaveWindowsPreferences()
     {
-        try{Directory.CreateDirectory(Path.GetDirectoryName(windowsPreferences)!);File.WriteAllText(windowsPreferences,JsonSerializer.Serialize(new WindowsPreferences(darkTheme,uiZoom,relativeMouse,(int)GamepadInput.Slot,syncClipboard,PointerRate,HideAfterUnlock.IsChecked==true)));}
+        try{Directory.CreateDirectory(Path.GetDirectoryName(windowsPreferences)!);File.WriteAllText(windowsPreferences,JsonSerializer.Serialize(new WindowsPreferences(darkTheme,uiZoom,relativeMouse,(int)GamepadInput.Slot,syncClipboard,PointerRate,HideAfterUnlock.IsChecked==true,autoMatchLocalScreen)));}
         catch(Exception){SetStatus("无法保存 Windows 偏好");}
     }
     private void SaveMacClick(object sender,RoutedEventArgs e)
@@ -112,7 +112,7 @@ public partial class NativeVideoWindow
         }
         catch(Exception)
         {
-            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion();BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion();BindDisplayResolution();BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="辅助插件通道未连接，直连仅支持基础按键";}
             try{await aux.DisposeAsync();}catch(Exception){}
         }
     }
@@ -130,7 +130,7 @@ public partial class NativeVideoWindow
         }
         catch(Exception)
         {
-            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion();BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="公网辅助插件未就绪（原协议画面与按键不受影响）";}
+            if(ReferenceEquals(auxPlugin,aux)){auxPlugin=null;auxPluginReady=false;BindFusion();BindDisplayResolution();BindFiles(null);UpdateTextClipboardControls();ClipboardStatus.Text="公网辅助插件未就绪（原协议画面与按键不受影响）";}
             try{await aux.DisposeAsync();}catch(Exception){}
         }
     }
@@ -145,6 +145,7 @@ public partial class NativeVideoWindow
             if(!ReferenceEquals(auxPlugin,aux))return;
             auxPluginReady=false;
             BindFusion();
+            BindDisplayResolution();
             textInputSupported=clipboardSupported=clipboardImageSupported=false;ResetClipboardFilesState();clipboardEpoch++;clipboardImages.Reset();pendingClipboardPullId=null;BindFiles(null);UpdateTextClipboardControls();
             ClipboardStatus.Text="原协议辅助文本/剪贴板通道未连接";
         });
@@ -154,11 +155,11 @@ public partial class NativeVideoWindow
     {
         try
         {
-            if(TaskbarFusion.Route(fusion,message)||TryRouteClipboardFileMessage(message))return;
+            if(TaskbarFusion.Route(fusion,message)||TryRouteDisplayResolutionMessage(message)||TryRouteClipboardFileMessage(message))return;
             switch(message.GetProperty("type").GetString())
             {
                 case "session.ready":
-                    if(session?.Direct==true)BindFusion(message);
+                    if(session?.Direct==true){BindFusion(message);BindDisplayResolution(message);}
                     textInputSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"textInput");
                     clipboardSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboard");
                     clipboardImageSupported=VirtualDesktopClient.Shared.ClientUi.Capability(message,"clipboardImage");
@@ -310,7 +311,7 @@ public partial class NativeVideoWindow
     }
     private void HandleRemoteClipboardMessage(JsonElement message)
     {
-        if(SmallWindow)return;
+        if(SuppressClipboardForSmallWindow)return;
         string text=message.TryGetProperty("data",out var value)?value.GetString()??"":"";
         string? id=message.TryGetProperty("id",out var replyId)?replyId.GetString():null;
         bool manual=id!=null&&id==pendingClipboardPullId;
@@ -328,14 +329,14 @@ public partial class NativeVideoWindow
     }
     private void HandleRemoteClipboardImageMeta(JsonElement message)
     {
-        if(SmallWindow||!clipboardImageSupported)return;
+        if(SuppressClipboardForSmallWindow||!clipboardImageSupported)return;
         int size=clipboardImages.Announce(message,syncClipboard);
         if(size==0)ClipboardStatus.Text="宿主剪贴板暂无图片";
         else if(size>0)ClipboardStatus.Text=$"正在接收宿主图片（{Math.Max(1,size/1024)} KB）…";
     }
     private void HandleRemoteClipboardImage(byte[] png)
     {
-        if(SmallWindow||!clipboardImageSupported||!clipboardImages.Take(png,syncClipboard,out bool manual))return;
+        if(SuppressClipboardForSmallWindow||!clipboardImageSupported||!clipboardImages.Take(png,syncClipboard,out bool manual))return;
         string hash=HashBytes(png);
         if(!manual&&hash==lastSyncedClipboardImageHash)return;
         lastSyncedClipboardImageHash=hash;
@@ -349,7 +350,7 @@ public partial class NativeVideoWindow
     private int clipboardEpoch;
     private nint WindowClipboardHook(nint hwnd,int msg,nint wParam,nint lParam,ref bool handled)
     {
-        if(!SmallWindow&&msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
+        if(!SuppressClipboardForSmallWindow&&msg==0x031D&&syncClipboard&&clipboardSupported&&!isWritingLocalClipboard)
         {
             uint seq=GetClipboardSequenceNumber();
             if(seq!=0&&seq==lastWrittenLocalClipboardSeq)return nint.Zero;
@@ -366,7 +367,7 @@ public partial class NativeVideoWindow
     }
     private void SyncLocalClipboardToHost()
     {
-        if(SmallWindow||!syncClipboard||!clipboardSupported||isWritingLocalClipboard)return;
+        if(SuppressClipboardForSmallWindow||!syncClipboard||!clipboardSupported||isWritingLocalClipboard)return;
         uint seq=GetClipboardSequenceNumber();
         if(seq!=0&&seq==lastWrittenLocalClipboardSeq)return;
         string? local=TryGetLocalClipboardText();

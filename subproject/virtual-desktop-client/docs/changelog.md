@@ -1,11 +1,216 @@
 # 变更记录
 
+### 原协议/端口转发/手机 ADB 双栈 QUIC 隧道（方案 A）与双向 TCP/UDP 反向端口转发
+
+- ✅ [2027-01-02] 为原协议、仅端口转发与手机 ADB 公网转发接入 `OfficeTransport`（Go `pion/ice/v4` IPv4+IPv6 双栈全网卡 + QUIC TLS 1.3）通用隧道模式，彻底解决运营商 IPv4 对称 NAT 下纯 UDP 无法直达而公网办公可直达的问题；同步新增 TCP + UDP 反向端口转发（本地 → 远端监听），支持 Windows 与 Linux 宿主。
+  - 统一通道与双栈 QUIC 隧道：新增 `src/Shared/ITunnelChannel.cs`（`SipsorceryTunnelChannel` + `QuicTunnelChannel` + `QuicTunnelMux`），扩展 `OfficePeer.cs`（通道 `30..37`、`StartTunnelGatherAsync`、`CompleteTunnelAsync`）、`OriginalTunnelClient.cs`（`gateway.ready.quicTunnel` 协商，自动兼容回退 `SIPSorcery`）与 `AdbRelayForwarder.cs`（手机端亦支持双栈 QUIC）；`NativeGatewaySession.cs` 的 `/native` 保持现有路径不变。
+  - 双向 TCP/UDP 端口转发：`PortForwardStore.cs` 为 `PortForwardRule` 新增 `Direction = "forward" | "reverse"`（兼容旧配置）；`PortForwardManager.cs` 新增反向 TCP（`10..19`）与反向 UDP（`10..12`）监听申请、本地回连、60s 空闲清理与旧宿主超时提示；WPF（`NativeVideoWindow.xaml`、`NativeVideoWindow.PortForward.cs`）与 Android（`PortForwardPage.cs`）规则编辑器新增转发方向选择与联动校验。
+  - 验证与发布：Go `OfficeTransport`（含 `TestRealTunnelPeer`）、`NativeDesktopSmoke` **21/21 零警告**、`BrowserMediaSmoke` **64/64**（含实机 IPv6 QUIC 正/反向 TCP & UDP 往返、端口冲突与释放）及 `HostTests` **1256/1256** 全通过；Windows x64 `00cd6b67ed3f`（序号 `1798882372209`，593 文件，ZIP `95,847,932 B`，SHA-256 `83951f6d2f4277c81eebed56af101dc1693b2dac66e300d40955192040cc2923`）与 Android arm64 `0.13.7 (21)`（含新版 `libaasc_office.so`，APK `39,161,825 B`，SHA-256 `245b9f167367ec820a9fb6c3f8cebe5c4b65375cd01f4de9b84b60a7a359a4ee`）已同步 `/mnt/data/`、局域网、备份目录（快照 `native-20270102-00cd6b67ed3f-v21`）与外网，HTTP/HTTPS 双端验签与摘要全通过；Note 8 保留数据覆盖升级至 `0.13.7 (21)` 且机内 `base.apk` 摘要一致。[伪代码](spec/original-tunnel-client.md) · [自测](self-test.md#quic-tunnel-reverse-pf-20270102) · [任务记录](task/20270102_1740_双栈QUIC通用隧道与TCP_UDP反向端口转发.md)
+
+### Android 轻量 ADB 公网 UDP 转发（方案 B）与移除 Android 宿主
+
+- ✅ [2027-01-02] 移除 Android 端重型 VD 插件宿主与原协议宿主，落地轻量「本机 ADB (`127.0.0.1:5555`) ↔ 公网中继 WebRTC UDP 隧道」转发器（方案 B），并将 Android 手机新建线路精简为「TCP 直连（ADB）」与「公网 UDP 转发」。
+  - 移除重型宿主：删除 `android/Host/`（6 个文件）、`android/Resources/xml/vd_host_accessibility.xml` 与 `tests/NativeDesktopSmoke/AndroidHostChecks.cs`；移除 `android/Client.Android.csproj` 对 `VirtualDesktop.Protocol.Core` 的引用并递增至 `0.13.6 (20)`；`src/Shared/AndroidHostProtocol.cs` 精简为仅保留跨端 `VideoRotation`（0°/90°/180°/270° 旋转与逆变换）；清理 `NativeVideoWindow.{xaml,xaml.cs,Ui.cs,Input.cs}`、`RemoteSession.cs`、`UnifiedActivity.cs`、`MobileLanService.cs` 中的旧宿主导航栏与二进制帧钩子。
+  - 轻量公网 UDP 转发器：新增 `src/Shared/Native/AdbRelayForwarder.cs`（`AdbRelayGrantVerifier` RSA-SHA256 票据校验、`AdbRelayTcpBridge` 严格 `127.0.0.1:<allowedAdbPort>` 白名单 5B 协议桥接、`AdbRelayHost` mTLS Relay `/rendezvous/host` + `/rendezvous/data` + `SIPSorcery` WebRTC ICE/UDP/DTLS + TURN 回退 + `Discovery [2]`、`AdbRelayClientBridge` 复用 `ForwardOnlyConnection` 与 `WaitRuleRunningAsync` 消除端口竞态）；`AdbScreenStream.cs` 新增 `allowLoopback` 参数，`AdbScreenSession.cs` 与 `NativeGatewaySession.cs` 接管隧道生命周期与路径/RTT 展示。
+  - 线路与 Android 服务：`NativeProfile.cs` 新增 `NativeRoute.AdbRelay = 7`、新建手机连接仅保留 `[Adb, AdbRelay]`（旧收藏兼容保留）并为 `AdbRelay` 默认启用控制模式；新增 `android/PhoneAdbRelayService.cs`（`specialUse` 前台服务）与 `android/PhoneAdbRelayActivity.cs`（利用已绑 controller 证书一键自动签发并持久化独立 `phone-host-identity` `role=host`，零 Relay 服务端改动）；更新 `MobileShareActivity.cs`、`NativeVideoWindow.Native.cs`、`NativeDesktopActivity.cs` 与 `NativeDesktopActivity.Profiles.cs`。
+  - 验证与发布：新增 `tests/NativeDesktopSmoke/AdbRelayChecks.cs`（真实 `SIPSorcery` WebRTC ICE/UDP/DTLS 端到端回环与越权端口拦截），`npm run test:native-desktop -- --unit` **21/21 通过**；Windows x64 `658915848156`（序号 `1798880219140`，593 文件、592 增量对象，ZIP `95,946,515 B`，SHA-256 `8c0934e4bfd743ff56769b6b10e211f9d7c1661d7f98227428a21fad0eed0356`）与 Android arm64 `0.13.6 (20)`（APK `39,141,345 B`，较 v19 瘦身约 1.2 MB，SHA-256 `3833041253150af1a9a4ca2acef59134569db6165b6e68722f35702946052ce4`）已同步 `/mnt/data/`、局域网、备份目录（快照 `native-20270102-658915848156-v20`）与外网，HTTP/HTTPS 双端验签与摘要全通过，Note 8 保留数据覆盖升级至 `0.13.6 (20)` 且机内 `base.apk` 摘要一致。[设计](design/adb-relay.md) · [伪代码](spec/adb-relay.md) · [自测](self-test.md#adb-relay-20270102) · [任务记录](task/20270102_1635_Android轻量ADB公网UDP转发与Streamer8412安装器修复.md)
+
+### 传统 ADB 直连自动点亮、默认控制模式与拓扑容错
+
+- ✅ [2027-01-02] 传统 ADB 直连新增息屏自动点亮、默认选中控制模式，并修复无关屏幕状态变化导致工作台秒退的问题。
+  - 自动点亮与保持亮屏：`tools/PhoneGateway/com/aasc/vd/local/{Agent.java,MediaLane.java}` 在传统 ADB 直连模式（`Agent.direct`）下，枚举屏幕前若检测到手机内屏处于 `state OFF`（如 DeX 息屏省电），自动执行 `input keyevent 224`（`KEYCODE_WAKEUP`）并短暂等待就绪；启用控制时 `scrcpy-server` 改用 `power_on=true`，重编内置 `vd-adb-screen.jar`。
+  - 默认控制模式：`src/Shared/Native/NativeProfile.cs` 新增 `NativeChoices.DefaultMode` / `DefaultModeIndex`，ADB 直连按优先级自动选中控制模式（`sdk` → `dex-keys` → `dex` → `uhid-dex` → `uhid-keyboard` → `uhid`，不可用回退 `view`），WPF（`NativeVideoWindow.Native.cs`）与 Android（`NativeDesktopActivity.Profiles.cs`）共用生效；手机自带网关维持默认仅观看。
+  - 拓扑容错与缓存清理：`src/Shared/Native/NativeSession.cs` 在二次 `InspectAsync` 遇到 `Revision` 变化时，若用户选中的屏幕与模式在最新快照中仍可用则沿用新 `Revision` 继续连接；`NativeVideoWindow.NativeViewer.cs` 因屏幕不可用退回时自动清理过期缓存并同步 `nativePrimary.RotationDegrees`。
+  - 验证与发布：`npm run test:native-desktop -- --unit` **21/21 通过**（含 `NativeChoices.DefaultMode` 校验）；Windows x64 `b633b2b6f13b`（序号 `1798875189496`，593 文件、6 增量对象，ZIP `95,819,922 B`，SHA-256 `5db93bd853048414b5f1396fbedad7356a5f94e3ba7175c9c207b68ebd5a0301`）与 Android arm64 `0.13.5 (19)`（APK `40,337,456 B`，SHA-256 `4497cc5014e5b2078fad3261fb0ba8b4add096cd0620218956a138c1bac07416`）已同步 `/mnt/data/`、局域网、备份目录（快照 `native-20270102-b633b2b6f13b-v19`）与外网，HTTP/HTTPS 双端验签与摘要全通过，Note 8 保留数据升级至 `0.13.5 (19)` 且机内 `base.apk` 摘要一致。[伪代码](spec/adb-direct.md) · [自测](self-test.md#adb-wakeup-control-20270102)
+
+### Android 双协议宿主（插件 + 原协议）与跨端画面旋转
+
+- ✅ [2027-01-02] 新增 WPF / Android 控制端 `0° / 90° / 180° / 270°` 画面旋转与点击坐标逆变换、Android 原协议宿主（UDP `38850` 发现 + `38810–38840` 四通道），并修复 Android 插件宿主连接后无画面及点击偏移问题。
+  - 画面旋转与坐标逆变换：`src/Shared/AndroidHostProtocol.cs` 新增 `VideoRotation` 公共工具；WPF（`VideoViewport.cs`、`NativePlayback.cs`、`D3D11VideoHost.cs`、`NativeVideoWindow.xaml/.Ui.cs/.Input.cs/.xaml.cs/.NativeViewer.cs`）通过硬件 `ID3D11VideoContext.VideoProcessorSetStreamRotation` 旋转插件/原协议/scrcpy 画面、通过 `LayoutTransform` 旋转 VNC/RDP 画面，并同步适配小窗比例与鼠标逆变换；Android 控制端（`AspectSurfaceView.cs`、`PluginVideoPlayback.cs`、`VideoPointerController.cs`、`UnifiedActivity.Video.cs`）通过 `MediaCodec` `KeyRotation` + 视口比例交换 + 触控逆变换支持四向旋转。
+  - 无画面与点击偏移修复：`NativeVideoWindow.Ui.cs` / `NativeVideoWindow.xaml.cs` 在连到 `hostPlatform == "android"` 且无 WebRTC 时自动回退 WebSocket 视频流并自动起流（不改写 PC WebRTC 偏好）；`ProjectionHostBackend.cs` 增加 `KeyRepeatPreviousFrameAfter = 100ms` 确保静止屏幕立即出首帧；`AndroidHostActivity.cs` 启动宿主后自动清除 `FLAG_SECURE` 避免本页被录屏涂黑；`AndroidHostService.cs` 周期调用 `Display.GetRealSize` 自动跟随横竖屏旋转；`AndroidHostProtocol.cs` 修复 `DispatchPluginInput` 将 `0..1` 归一化坐标重复除以屏幕宽高导致的点击偏移。
+  - Android 原协议宿主：`android/Client.Android.csproj` 引用纯托管 `VirtualDesktop.Protocol.Core`（不与客户端 `VendorLoader` 冲突），新增 `android/Host/AndroidOriginalHost.cs`（复用 `UnifiedProtocolHost` + `OriginalControlSessionHandler` 及 `ProjectionHostBackend` 多订阅者采集与 `RequestKeyFrame` 即时 IDR，空音频后端不抢占 Android 9 麦克风）；`AndroidHostService.cs` 与 `AndroidHostActivity.cs` 支持同时开启插件协议（`38960`）与原协议宿主（`38850` / `38810–38840` + 授权账号配置）。
+  - 验证与发布：`npm run test:native-desktop -- --unit` **21/21 通过**（含 `VideoRotation` 四向逆变换与归一化坐标验证）；`Client.Wpf` Release（0W/0E）、`DesktopWindowSmoke` Release（0W/0E）、`Client.Android` Release `0.13.4 (18)`（0E）均编译通过。Windows x64 `a95f575e6072`（序号 `1798867891083`，593 文件、6 个增量对象，ZIP `95,819,318 B`，SHA-256 `cd177fb8857b2633b8d3fd0a47ff6da863078abb3968db0d3c4be3f44c98c262`）与 Android arm64 `0.13.4 (18)`（APK `40,333,360 B`，SHA-256 `1fce03427311817f4731ffecffabaa4c69671a2dcb037e2e83e2d1e11214e865`）已同步 `/mnt/data/`、局域网、备份目录（快照 `native-20270102-a95f575e6072-v18`）与外网，HTTP/HTTPS 双端验签与摘要全通过，Note 8 保留数据升级至 `0.13.4 (18)` 且机内 `base.apk` 摘要一致。[设计](design/android-host.md) · [伪代码](spec/android-host.md) · [自测](self-test.md#android-host-rotation-original-20270102)
+
+### Android VD 插件宿主（Phase 1）
+
+- ✅ [2027-01-02] 新增 Android 作为标准 VD 插件宿主（`AndroidHostService`），直接提供标准 VD 插件协议 v2（`ws://<ip>:38960/session`）与低延迟 Annex-B 二进制帧（`kind = 7`），WPF 与 Android 控制端可直接通过既有「插件连接」接入手机画面与操控，无需独立手机网关协议。
+  - 共享协议：`src/Shared/AndroidHostProtocol.cs` 新增 `PluginSampleWire`（`kind = 7` + 13B 帧头 + Annex-B H.264）、`IAndroidHostBackend` 与 `AndroidHostServer`（RFC 6455 WebSocket、固定令牌 SHA-256 `FixedTimeEquals` 认证、独占会话、顶层 `session.ready` 能力与 `hostPlatform: "android"`、`session.ping/pong`、`video.start/stop`、`config.set desktop.monitor`、`input.send` / `input.androidNav` / `input.release` 与 `clipboard.text`）；`src/Shared/ClientUi.cs` 将 `input.androidNav` 纳入输入门控。
+  - 控制端适配：`src/Client.Wpf/Sessions/RemoteSession.cs` 与 `android/UnifiedActivity.cs` 接入 `PluginSampleWire.Kind` 直接喂给 `NativePlayback.FeedSample` / `PluginVideoPlayback.FeedSample`（零 fMP4 封装延迟）；WPF（`NativeVideoWindow.xaml`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.xaml.cs`）与 Android（`UnifiedActivity.cs`）在识别 `hostPlatform == "android"` 时自动展示「Android 导航键（返回 / 主页 / 最近任务）」快捷栏。
+  - Android 宿主实现：新增 `android/Host/{AndroidHostAccessibilityService.cs,ProjectionHostBackend.cs,AndroidHostService.cs,AndroidHostActivity.cs}`、`android/Resources/xml/vd_host_accessibility.xml` 与 `android/Resources/values/strings.xml`；`android/PhoneGateway/MobileTokenStore.cs` 新增 `LoadDigest` 复用 Android Keystore 摘要存储；`android/MobileShareActivity.cs` 顶部新增「作为 VD 宿主（插件协议 · 推荐）」入口，`android/MobileLanService.cs` 增加互斥检查（保留旧手机网关过渡）。
+  - 验证结果：新增 `tests/NativeDesktopSmoke/AndroidHostChecks.cs`，实测真实 `PluginSessionClient` ↔ `AndroidHostServer` 全链路（错误令牌拒绝、正确令牌握手、并发独占拒绝、Annex-B 视频帧 `kind = 7` 收发、键鼠/文本/导航键/剪贴板、多屏切换、`StopMediaAsync` 屏障），`npm run test:native-desktop -- --unit` **21/21 通过**；`Client.Wpf` Release（0W/0E）、`DesktopWindowSmoke` Release（0W/0E）、`Client.Android` Release（0E，已核验合并 Manifest 包含三项 Host 组件与 `@xml/vd_host_accessibility`）全部编译通过。
+  - 打包发布与 Note 8 升级：Windows x64 `1532ea4926a1`（序号 `1798865681299`，593 文件，ZIP `95,818,820 B`，SHA-256 `fc392e1f39940f824f6f3ac739d01ccd9dfd657117a560c372e5ae7151f4ce57`）与 Android arm64 `0.13.3 (17)`（APK `39,141,424 B`，SHA-256 `0c208a07f2ba3deea421d42d4ee5c0e1a094370285043fbdd21799f6bdbafba3`）已同步至 `/mnt/data/`、局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录（快照 `StreamerBackups/native-20270102-1532ea4926a1-v17`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`；两套 WPF 解压运行时、`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端签名清单及文件校验全通过；Note 8 正式版原地覆盖由 `0.13.2 (16)` 升级至 `0.13.3 (17)`，`firstInstallTime=2026-11-25 22:59:29` 与机内 `base.apk` SHA-256 核验一致。[设计文档](design/android-host.md) · [伪代码](spec/android-host.md) · [任务记录](task/20270102_1235_Android作为VD插件宿主.md)
+
+### VNC 轻量版（.NET 4.7 独立 EXE）
+
+- ✅ [2027-01-02] 修复 `VncLite` 连接远程桌面时画面闪烁问题，发布 `0.1.1`（`serial=2027010202`）签名热更新。
+  - 根因与修复：`src/VncLite/VncCanvas.cs` 开启 `ControlStyles.OptimizedDoubleBuffer`、拦截 `OnPaintBackground` 禁止全画布清底、改为仅绘制 `dst` 外侧四条黑边、1:1 使用 `SetDIBitsToDevice` / 缩放使用 `HALFTONE` + `SetBrushOrgEx` 并通过 `Interlocked` 合并高频重绘请求；`src/VncLite/Program.cs` 递增至 `0.1.1 / 2027010202`。
+  - 验证与发布：Windows `.NET Framework 4.7` 实机 `--self-check` 通过；单 EXE `2,632,192 B`（SHA-256 `140053ab414a136bc59dc91982685d589f958ad22553437bafd5f7e2e5ead320`）已签发并同步至 `/mnt/data/VDVncLite-win-net47-0.1.1-140053ab41.exe`、局域网 `/mnt/AASC/build/virtual-desktop/virtual-desktop-vnc-lite-win.exe`、备份目录及外网 `http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/`（双端 RSA-3072 验签与 SHA-256 全通过），支持从 `0.1.0` 直接在线更新。
+
+### 原生设备连接
+
+- ✅ [2027-01-02] WPF 主客户端整合 VNC / RDP / Android 手机入口与工作台单窗口，补齐 VNC 跨窗口复制自动同步与敏感文本一次性确认，并新增 `.NET Framework 4.7.1` 独立单 EXE 轻量版 VNC（含签名自更新）。
+  - 共用层与性能优化：`RfbClipboard.cs`、`NativeSession.cs` 新增 `SensitiveClipboardRequest` 状态机与 `ApproveSensitive` 一次性确认（取消后同内容不重复问、失焦/内容变化旧确认失效）；`RfbPixels.cs` Tight JPEG 改用行块拷贝；`RdpClient.cs` 读缓冲改用 `ArrayPool<byte>`；删除遗留 `Client.Wpf_d5ypusvs_wpftmp.csproj`。
+  - WPF 工作台整合：`NativeVideoWindow.xaml`、`NativeVideoWindow.Devices.cs`、`NativeVideoWindow.Navigation.cs`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.xaml.cs`、新增 `NativeVideoWindow.Native.cs`、`NativeVideoWindow.NativeViewer.cs`、`NativeSensitiveWindow.xaml(.cs)`，移除独立 `NativeConnectWindow` 与 `NativeViewerWindow`。设备卡片新增 `VNC / RDP ▾` 下拉并将原生收藏合入「我的设备」列表；右侧「手动连接 → 连接方式」扩展 VNC / RDP / Android 手机；所有原生画面统一接入工作台单活动会话并修复切回窗口自动同步剪贴板。Android `NativeDesktopActivity.Controls.cs` 与 `Viewer.cs` 同步接入跨窗口剪贴板同步与敏感文本确认弹窗。
+  - `.NET 4.7` 独立 VNC 轻量版：新增 `src/VncLite/`（`VncLite.csproj`、`Program.cs`、`LiteZlib.cs`、`LiteRfb.cs`、`LiteProfiles.cs`、`LiteUpdater.cs`、`VncCanvas.cs`、`MainForm.cs`、`SelfCheck.cs`）、`scripts/build-vnc-lite.cjs`，扩展 `scripts/sign-update.cjs` 支持 `vnc-lite` 平台。单文件内嵌 GZip 压缩 `BouncyCastle.Cryptography.dll`（总大小 `2,631,168 B`），支持 `X509Vnc`/`TLSVnc`/`VncAuth`、GDI 32-bit DIB、中文 IME、UTF-8 跨窗口剪贴板与敏感文本确认、凭据管理器记住密码及 RSA-3072 单文件原地更新。
+  - 验证结果：共用层 20 组单测通过（含 5 项敏感文本确认场景）；`Client.Wpf`、`DesktopWindowSmoke`、`VncLite` 均 0 Warning / 0 Error 编译通过；WPF 隔离 Wine 工作台 `vnc` / `rdp` / `phone` 全部通过；`virtual-desktop-vnc-lite-win.exe`（SHA-256 `c47dc54b90174fb016681fb2e320a2d2aa4f2a91f08e8923be2c5fb9b78ed9f8`）在 Windows `.NET 4.7` 实机通过 `--self-check` 与真实 `vnc-lite-update.json` RSA-3072 验签。
+  - 三通道发布与升级：Windows x64 `bce58d1db774`（序号 `1798863376042`，593 文件、6 个增量对象，ZIP `95,804,407 B`，SHA-256 `44a40ce3bf18ae2cb5605b82e46f78b45b2b1347d5beba155caee9cf13740cd7`）、Android arm64 `0.13.2 (16)`（APK `39,112,673 B`，SHA-256 `585c9c6276bc0f32d965b348c31e41f072d8a4b27e5f97b4889b0d663b5b8f45`）、VNC 轻量版 `0.1.0`（序号 `2027010201`，单 EXE `2,631,168 B`，SHA-256 `c47dc54b90174fb016681fb2e320a2d2aa4f2a91f08e8923be2c5fb9b78ed9f8`）已同步至 `/mnt/data/`、局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录（快照 `StreamerBackups/native-20270102-bce58d1db774-v16` 与 `VncLite/updates/`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`，外网 18 路径 SHA-256 与 HTTP/HTTPS 验签及下载校验全通过，Note 8 正式版原地覆盖至 `0.13.2 (16)` 且保留全部用户数据。[任务记录](task/20270102_1150_工作台整合与VNC轻量版.md) · [轻量版设计](design/vnc-lite.md) · [自测记录](self-test.md#native-workbench-vnclite-20270102)
+
+- ✅ [2027-01-02] 精简 WPF 与 Android 的连接线路。VNC、RDP 保留 TCP 直连和公网反向网关，手机另有手机自带网关。手机 TCP 直连支持直接输入 ADB 地址（默认 5555，被控手机无需打开 VD），连接令牌只用于手机共享（默认 38443）。旧记录保留原线路，不自动迁移。
+  - `NativeProfile.cs` 维护可选线路、名称及对应编号。`NativeConnectWindow.xaml` 和代码后置、`NativeDesktopActivity.cs` 调整选择和回读。`MobileLanActivity.cs` 及其网关分部更新引导。`Client.Android.csproj` 版本为 0.13.1（15）。
+  - `DesktopSecurityChecks.cs`、`DesktopWindowSmoke/Native.cs` 和 `NativeDesktopActivity.Validation.cs` 增加线路与表单测试。共用层 20 组测试、隔离反向网关往返、WPF 隔离窗口 VNC/RDP/手机自带网关验收、`test:native-runtime`（7 项）与 `test:update` 均通过；Note 8 专用页完成 `mobile`（含线路表单与密钥库）验证并卸载测试包（同机 `vnc`/`rdp` 因并发 `games-daily` 占用主屏焦点未复测，查看器代码较 v14 无变更）。
+  - 发布 Windows x64 `c1f87a5427fd`（序号 `1798859550950`，593 项文件、5 个增量对象，ZIP 95,802,258 B，SHA-256 `c35b90ac8944bb8511800f482da3e35dbab9e72bf726c0f1e5cecc4bdc3c79ec`）与 Android arm64 `0.13.1 (15)`（APK 39,108,577 B，SHA-256 `75983665cd8b18e06d3cdbfc9a39745d2344233f035a9775ab25b2452f7456d2`，v3 证书 `c83a55a6...`）至局域网 `/mnt/AASC/build/virtual-desktop/`、备份目录（快照 `StreamerBackups/native-20270102-c1f87a5427fd-v15`）及外网 `as@120.79.245.103:~/a/virtual-desktop/`，HTTP/HTTPS 签名与摘要校验通过，Note 8 正式版由 v14 原地覆盖至 v15 且保留全部用户数据。[任务与验收](task/20270102_1106_精简原生连接线路.md) · [自测记录](self-test.md#native-routes-20270102)
+
+### 2027-01-02 · VNC 敏感文本提示需求
+
+记录双向复制遇到敏感文本时由用户确认的方案，覆盖自动同步和手动操作。当前发布版仍执行原有过滤。
+
+### 2027-01-02 · VNC 跨窗口复制排查
+
+确认 Windows 版本 `565709c9cc66` 的查看窗口激活时会跳过失焦期间的新复制。Android 的前台回调也未覆盖此场景。已记录[复现条件与测试缺口](task/20270102_1057_VNC跨窗口复制.md)，此次排查未改变已发布程序。
+
+### 2027-01-02 · VNC 和 RDP 记住密码、手机共享与 ADB 直连
+
+- ✅ [2027-01-02] Windows 和 Android 的原生连接页新增默认关闭的「记住密码」。`DesktopPasswordStore` 在 Windows 使用当前用户的凭据管理器，在 Android 使用 Keystore 和应用私有密文。只在首帧后按设备、地址、账号和安全设置保存。只收藏不保存新密码。切换目标不借用原密码，取消勾选、删除或淘汰记录时清除对应凭据。手机共享令牌继续每次输入。[使用说明](usage.md#连接-vncrdp-和-android-手机)
+- ✅ [2027-01-02] VNC 新连接优先协商 X509Vnc，保留明示的旧配置。自动识别仅在可信私网或回环选择 TLSVnc，传统 VncAuth 仅限已确认回环。证书错误终止连接。前台默认双向同步新文本，手动命令并入剪贴板菜单。修正两端中文输入法提交、组合状态和补充平面字符处理。
+- ✅ [2027-01-02] RDP 名称不符或信任链无法确认时，连接页展示目标、签发者、有效期和 SHA-256。两端支持仅本次、记住此指纹或取消。未生效、过期和已保存指纹冲突的证书继续拒绝。[桌面协议设计](design/native-vnc-rdp.md)
+- ✅ [2027-01-02] 手机主动共享和手机自带网关取消等待、观看总时限。断开后回到令牌登录，锁屏、撤权或机主停止仍结束共享。手机查屏及切屏短时保留同一查看端。随包提供支持重复观看的 USB 启动器 `virtual-desktop-phone-shell-4.1.zip`。[手机共享](design/mobile-lan.md)
+- ✅ [2027-01-02] 两端增加[传统 ADB 直连](design/adb-direct.md)，手填可信私网 IPv4 和调试端口，默认 5555。被控方无需运行 VD。接收端使用单独调试身份和临时组件，保持屏幕选择、DeX 键鼠及只读预览。直接连接默认观看，控制前先读取屏幕和可用模式。
+- ✅ [2027-01-02] Windows x64 `565709c9cc66`（序号 `1798818712639`，593 项文件、592 个独立更新对象）与 Android arm64 `0.13 (14)` 发布至外网和备份更新目录。保留旧版回滚副本。发布批次沿用构建日命名 `StreamerBackups/native-20270101-565709c9cc66-v14`，含两端安装包、USB 启动器、更新清单、连接说明、两页图示及校验表。Android Release 沿用现有本地 Android Debug 证书，Note 8 由 v13 保留数据原地升级。
+- [验证记录及已知限制](self-test.md#native-release-20270102)。两端功能、真机专用页、WPF 隔离窗口及更新器回归通过。原生 Windows GPU、机主本人首次确认接收端 ADB 调试密钥待实机验证。旧统一入口检查仍命中办公切换显示消息。
+
+### 2027-01-01 · 手机局域网固定令牌
+
+- `MobileLanActivity`、`MobileTokenStore` 和 `MobileLanService` 使用机主自设的固定令牌。手机只保存经 Android Keystore 保护的摘要，明文不会写入应用配置、通知或验收日志。可更换和清除。未设置令牌时禁止发起共享。
+- `MobileLogin`、`MobilePeerCheck` 和 `MobileLanTransport` 将手工指纹改成每轮自动认证。沿用插件的 UTF-8 令牌语义和协议 2 登录消息。认证和媒体在双向 TLS 内完成，首次使用现有 Bouncy Castle 库校验本轮双方身份，拒绝未认证、旧线路或不同设备接管。用户授权的屏幕、输入、音频及系统调试仍各自生效。
+- `NativeConnectWindow` 和 `NativeDesktopActivity` 默认选择手机自带网关。连接时自动读取唯一目标和屏幕，默认仅观看，可先读取屏幕选择 DeX、控制或双路预览。可先收藏手机地址，重新连接要求输入令牌。旧手机指纹版须两端一起更新，独立 Linux 网关与原有桌面插件沿用原有认证。
+- `DesktopMobileTls` 为 WPF 手机连接页提供临时身份和双向 TLS，不向手机出示长期设备证书。修复停止输入可能截断回执的问题，连续五轮双屏切换通过。WPF 在 Wine 中使用旧令牌和正确令牌连接 Note 8 专用页，按预期拒绝和放行。收到的测试帧经 FFmpeg 校验颜色与尺寸通过，详见[自测](self-test.md)及[执行记录](task/20270101_2114_手机令牌连接.md)。
+- 发布目录 `73be0023bd2a`（Windows x64）通过 592 项文件校验。Android arm64 Release 0.12.1（13）通过 v3 签名和包内容核对。按机主要求将 Note 8 同签名保留数据覆盖升级，回读版本与安装包摘要一致，未代设令牌或启动共享。
+- 独立 `NativeRenderSmoke` 已跟进 WPF 当前接口和依赖，新增 384×216 测试。Wine 的 Direct3D 11 视频处理枚举接口在发布组件和独立检查中均返回 `E_NOTIMPL`，未将外部解码成功记作 WPF 显卡呈现成功。
+
+### 2027-01-01 · 手机自己运行 scrcpy 网关
+
+- ✅ [2027-01-01] `android/MobileLanActivity.Gateway.cs`、`MobileLanService.cs`、`PhoneGateway/` 与 `tools/PhoneGateway` 让发送手机用已开启的本机 TCP ADB 启动原版 scrcpy 4.1。每次由机主选择允许的屏幕和查看者，默认仅看内屏。显示应用独立的调试公钥指纹，提醒检查 DeX 上的授权弹窗。保留系统录屏和单次 Shell 两条只读线路。
+- ✅ [2027-01-01] `src/Shared/Native`、WPF 和 Android 的设备页区分只读共享与手机网关，复用经授权的双屏传输和键鼠控制。切屏后仅同一证书可在短时限内重新选择。`scripts/build-phone-gateway.py` 固定并校验原版组件、ADB 库和许可证，构建不需要手机在线。
+- ✅ [2027-01-01] `GatewayChecks.cs`、`test-native-phone-lan.sh`、`test-native-android.py` 和真机专用页验证私网档案、身份隔离、切屏释放及 Note 8 本机 ADB。真机解析出 DeX，解码 1024×576，收到一次点击和 A 键回执，测试资源回收。详见[启动方法](usage.md)、[设计](design/phone-gateway.md)、[伪代码](spec/phone-gateway.md)及[自测](self-test.md#native-desktop-20270101)。
+
+### 2027-01-01 · VD 原生设备、Android 共享和本机性能测量
+
+- Windows 与 Android 增加原生 VNC、RDP 和 Android 设备入口。`src/Shared/Native` 负责协议、档案、输入、证书和只读共享，`src/Client.Wpf/Native*` 与 `android/NativeDesktopActivity*` 负责窗口与会话操作。新增 `tools/NativeRdp` 下的 FreeRDP 适配和打包脚本。RDP 支持 NLA、服务器证书核验及会话内输入。VNC 协商扩展剪贴板，支持手动、单向及双向纯文本、中文与补充字符。对仅支持 Latin-1 的服务端明确提示限制。
+- 原版 scrcpy 4.1 原流可经机主登记的目标网关直达 VD。主屏、只读预览和可选音频分路，支持逻辑显示器、HDMI 镜像识别、焦点与首帧确认、切屏释放、SDK 触控、UHID 和有条件的三星 DeX 键鼠。SM-N9500 Android 9 的实机测试确认了双路画面及专用测试页输入。该机普通 UHID 键盘未能向 DeX 应用递交按键，已禁用此组合。
+- `android/MobileLan*`、`android/MobileSourceProvider.cs`、`tools/PhoneShell` 与 `scripts/vd-phone-shell.py` 增加手机主动只读共享。系统录屏由机主确认，原版 Shell 只读采集可用已授权主机按次启动。双方核对完整证书，前台通知可立即停止。独立验收包与正式包分离。
+- `tests/NativeDesktopSmoke`、`tests/DesktopWindowSmoke`、`tests/OfficeLocalSmoke` 和 `scripts/test-native-*` 覆盖协议、隔离网络、窗口、手机及性能。RDP 验收夹具等待实际监听，客户端分别等待连接、画面、焦点和尺寸。Wine 窗口与 Android 9 实机合成测试通过。按机主要求，手机端仅保留专用真机验收。
+- [使用步骤](usage.md)和[自测报告](self-test.md#native-desktop-20270101)包含真实 `:1` 轻负载样本、45 轮隔离样本和测试边界。[VNC 与 RDP](design/native-vnc-rdp.md)、[多屏原流](design/scrcpy-forward.md)、[主动共享](design/mobile-lan.md)及对应伪代码、任务说明同步更新。测试包未发布到更新源。
+
+### 2027-01-01 · VNC 中文剪贴板设计与隔离测试
+
+- 更新[原生 VNC 设计](design/native-vnc-rdp.md)、[协议伪代码](spec/native-vnc-rdp.md)及[验收任务](task/20270101_1316_原生VNC和RDP客户端设计.md)。[Linux TigerVNC 隔离基线](self-test.md#vnc-unicode-20270101)双向 8/8 通过，复现失焦和 PRIMARY 覆盖。该轮基线采集独立于用户桌面。后续会话设置和 VD 代码改动见上方执行记录。
+
+### 2027-01-01 · Client.Wpf 纯 Wintab 远程数位板采集
+
+- ✅ [2027-01-01] `Client.Wpf` 新增纯 Wintab 1.4 远程数位板采集与保序高频转发，支持插件视频、办公模式及单窗口融合画面。
+  - 改动文件：
+    - `src/Shared/PenWire.cs`（新增）：24B 定长二进制笔帧编解码（前缀 `6`）与 Wintab 球坐标 ↔ 笛卡尔倾角双向换算；
+    - `src/Client.Wpf/{WintabInterop.cs,WintabCapture.cs,NativeVideoWindow.Pen.cs}`（新增）：动态加载本地 `wintab32.dll`（不回退 Windows Ink）、读取真实压感/倾角/橡皮擦量程、复用 `SingleWindowGeometry` 与 `VideoViewport` 画布映射、边沿事件 FIFO + 移动最新帧合并发送泵；
+    - `src/Client.Wpf/{Media/D3D11VideoHost.cs,NativeVideoWindow.Input.cs,NativeVideoWindow.Ui.cs,NativeVideoWindow.xaml.cs,Client.Wpf.csproj}`：`WndProc` 直通 `0x7FF0..0x7FFF` Wintab 消息，笔在画布悬停时抑制 `0x200..0x20D` 重复鼠标转发并完整保留键盘快捷键，Esc/失焦/切窗/断线自动离屏取消；
+    - 同步更新 `docs/design/wintab-pen.md`、`docs/spec/wintab-pen.md` 与 `docs/todo.md`。
+  - 验证与发布：`Client.Wpf` Release 0 Error 编译通过；`PenWire` 与角度换算通过 `HostTests` 全部校验；`npm run package:native` 与 `npm run package:update -- windows` 签名增量打包通过（版本 `4738590d3683`，`serial=1798787593981`，589 文件 + 69 个 LSFG 着色器，本次增量 4 个对象，整包 `91,282,158 B`，SHA-256 `594d2da7e36845bfdb91f812cc957a7a0de963d6da1f0f5647cd7fe59b44ef52`），已同步至 `/mnt/AASC/build/virtual-desktop/` 及外网 `as@120.79.245.103:~/a/virtual-desktop/`，`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 双端校验通过，并已精确清理旧版兜底包（`7e16cd36…zip`）与 4 个孤立对象（维持 588 个活动对象）；Windows 实体板实机联调待验。
+
+### 2027-01-01 · scrcpy 多屏与 DeX HDMI 输入设计
+
+- 补充[选屏与输入设计](design/scrcpy-forward.md)、[通道和输入约束](spec/scrcpy-forward.md)及[真机验收计划](task/20270101_1309_scrcpy原流转发设计.md)。只读核对 Note 8 的内屏、Desktop、HDMI 与输入视口。未运行投屏或测试输入，功能尚未实现。
+
+### 2027-01-01 · Android 0.11 与 WPF 远程 Display / 多屏及原协议切屏发布
+
+- ✅ [2027-01-01] Android 客户端新增远程 Display（Linux X11 会话与多显示器）切换支持，WPF 与 Android 原协议模式统一补齐原生 `MessageType.SwitchMonitor` 切屏（兼容 Windows 多屏官方 Streamer 与 Linux 统一宿主）。
+  - 改动文件：
+    - `android/{UnifiedActivity.Display.cs,UnifiedActivity.cs}`：办公/插件工作区「画面 / 声音」页新增「切换远程显示」面板，解析 `session.ready` / `desktop.displays` 的 `x11Displays` 与 `screens`，停流发送 `config.set (scope: "desktop.x11Display" | "desktop.monitor")` 并自动重开画面；
+    - `android/{DirectSession.cs,MainActivity.cs}`：原协议直连/公网聚合暴露 `CanSwitchMonitor` 与 `SwitchMonitor()`（发送 `MessageType.SwitchMonitor` + `ForceKeyFrame`），新增「切换下一块屏幕（原协议）」按钮并联动 `auxPlugin` 支持 Linux 热切 X11 DISPLAY；
+    - `android/Client.Android.csproj`：版本递增至 `0.11`（`ApplicationVersion=11`）；
+    - `src/Client.Wpf/{Sessions/DirectRemoteSession.cs,NativeVideoWindow.Display.cs}`：原协议模式新增 `CanSwitchMonitor`、`SwitchMonitor()` 与「切换下一块屏幕（原协议）」按钮；
+    - 同步更新 `docs/spec/session-display.md`。
+  - 验证与发布：
+    - `Client.Wpf` Release 0 Warning / 0 Error 编译通过；Android 0.11 Release APK 0 Error 构建并通过 `apksigner`（签名指纹 `c83a55a6…` 一致）与 `aapt2`（`versionCode=11`、`versionName=0.11`）校验；
+    - WPF `690ea30d3921`（`serial=1798780366975`，589 文件 + 69 DXBC，`91,272,209 B`，SHA-256 `7e16cd368884d81f604033fa659e6ff001299e7453c33c9b7229fd6525df1a1b`）与 Android `0.11`（`serial=11`，`33,975,735 B`，SHA-256 `201ca2bb2904fba01e83220e6465f2a96cb70179f6788dcc6586717f5edcb81d`）已生成签名自动更新并同步至备份快照、`/mnt/AASC/build/virtual-desktop/` 与外网（HTTP/HTTPS 双端全量校验通过，旧整包与孤立对象已精确清理）。
+
+### 2027-01-01 · 原生 VNC 与 RDP 客户端设计
+
+- 新增[双协议设计](design/native-vnc-rdp.md)、[会话伪代码](spec/native-vnc-rdp.md)和[实施与验收计划](task/20270101_1316_原生VNC和RDP客户端设计.md)。区分直连与经 VD 网关两种线路，明确凭据、身份、画面和输入边界。仅文档，尚未实现。
+
+### 2027-01-01 · Android scrcpy 原流转发设计
+
+- 新增[方案](design/scrcpy-forward.md)、[协议伪代码](spec/scrcpy-forward.md)和[实施与验收计划](task/20270101_1309_scrcpy原流转发设计.md)，明确 VD 内播放、按设备授权及原版 4.1 兼容边界。仅文档，尚未实现或真机联验。
+
+### Linux 远程 X11 Display（`:0` / `:1`）与多屏幕客户端动态切换
+
+- ✅ [2026-12-31] 原协议直连模式接入「远程显示会话 / 显示器切换」面板：原协议连接 Linux 宿主且辅助插件 `auxPlugin` 就绪时，直接在「画面 / 声音」面板展示 `:0` / `:1` 切换入口，经 `auxPlugin` 发送 `config.set (scope: "desktop.x11Display")` 触发宿主热重启 FFmpeg 与 XTEST 输入（不断开原协议视频流）。
+  - 改动文件：`src/Client.Wpf/NativeVideoWindow.Display.cs`；同步更新 `docs/spec/display-resolution-match.md`。
+  - 验证结果：`Client.Wpf` Release 0 Warning / 0 Error 编译通过。
+- ✅ [2026-12-31] 在 WPF 控制中心「画面 / 声音」工具面板新增「远程显示会话 / 显示器切换」面板，支持连接 Linux `vd-server`（含公网办公 QUIC）时自动读取宿主当前用户可用的全部 X11 会话（如 `:0`、`:1`）及多屏列表，一键切换并自动重开画面、同步分辨率状态；Windows 单屏宿主自动隐藏。
+  - 改动文件：`src/Client.Wpf/NativeVideoWindow.Display.cs`（新增 `InitializeRemoteDisplaySwitcherPanel`、`BindRemoteDisplaySwitcher`、`SwitchRemoteDisplayAsync`、`RestartVideoAfterDisplaySwitchAsync`，在 `TryRouteDisplayResolutionMessage` 消费 `desktop.displays` 与 `vd-disp-*` 回执）。
+  - 验证结果：`Client.Wpf` Release 0 Warning / 0 Error 编译通过；配合 Linux `LinuxUnifiedHost` 通过隔离双 X11 会话动态切换端到端测试（`:105 800×600` ↔ `:9369 1024×768` + ClearCodec+RemoteFX 办公流）。
+  - 发布同步与清理：WPF `5586941d5fcb`（序列号 `1798698451825`，589 文件，整包 `91,269,617 B`，SHA-256 `98fa95316bcf69b0bec9bc1bbdf078de557c9343875fd2945c2c5d431cfe160c`）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261231-5586941d5fcb`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:/home/as/a/virtual-desktop/`；`http://120.79.245.103/mnt/virtual-desktop/` 与 `https://c.aasc.us/mnt/virtual-desktop/` 的 `windows-update.json`、`manifest.json` 与整包校验全通过，旧版整包（`07a8ef51...zip`）、4 个孤立对象与旧备份快照已精确清理（外网维持 828 MB / 588 对象）。
+
+### RemoteApp 单窗口体验优化（一键切前台小窗、主机首字前缀、任务栏顺序锚定与关闭自动隐藏）
+
+- ✅ [2026-12-31] 完成 4 项 RemoteApp 单窗口交互优化：① 勾选 RemoteApp 开关立即定位远端当前前台窗口（优先 `active: true`）并自动切入等大小窗（清单未首达时首包自动切入）；② 任务栏远程窗口前缀由 `[远程]` 改为 `[<计算机名首字>]`（优先设备列表名称 → 宿主 `hostName` → 兜底 `[远程]`，如 `SteamDeck` → `[S] `、`办公机` → `[办] `）；③ 切换目标窗口前先恢复旧目标 `TaskbarEntry` 占位再切组，锚定任务栏槽位顺序与远端一致且切换不乱跳；④ 单窗口模式下关闭当前远程应用后，清理裁剪与分组并自动最小化隐藏本机小窗（绝不展开回整屏桌面），点击任务栏其他远程应用时直接弹出对应小窗。
+  - 改动文件：`src/Client.Wpf/Fusion/TaskbarEntry.cs`、`Fusion/TaskbarFusion.cs`、`NativeVideoWindow.Fusion.cs`；同步更新 `docs/spec/window-single.md`。
+  - 验证结果：`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 编译通过；`HostTests` 1,233 项全通过。
+  - 发布同步与清理：WPF `6b4bd95274ea`（序列号 `1798689100445`，589 文件，整包 `91,266,301 B`，SHA-256 `07a8ef517b1a3113fd7e5dbafc61b30f3793acedc8764ca25309c50eb8752c0b`，本次增量 6 个对象 / 4.22 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-6b4bd95274ea`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`，29 项 LAN/WAN 校验全通过，旧版整包与孤立对象已精确清理（外网维持 828 MB / 588 对象，本地 `/dev/sdb1` 可用 20 GB）。
+
+### 公网办公旧网关防断线兼容与 EOF 提示规范
+
+- ✅ [2026-12-31] 修复公网办公连接未升级旧版 `BrowserMedia` 宿主时因自动发送 `display.resolution.status` 触发白名单断线并暴露 `Unable to read beyond the end of the stream` 的问题。
+  - 改动文件：`src/Shared/OfficePeer.cs`（捕获管道 `EndOfStreamException` 转为明确中文提示「公网办公连接已断开」）、`src/Shared/OfficeClientSocket.cs`、`src/Shared/PublicOfficeConnection.cs`、`src/Client.Wpf/Sessions/RemoteSession.cs`（透传网关 `officeExtended` 能力标记）、`src/Client.Wpf/NativeVideoWindow.Display.cs` 与 `NativeVideoWindow.Fusion.cs`（面对未宣告 `officeExtended` 的旧版公网办公网关时，不自动发送 `display.resolution.*` 与 `window.crop / window.resize` 并提示升级宿主机）；同步更新 `docs/spec/display-resolution-match.md`。
+  - 验证结果：`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 编译通过；`BrowserMediaSmoke` 49/49 通过。
+  - 发布同步与清理：WPF `ad0378983235`（序列号 `1798686977765`，589 文件，整包 `91,265,632 B`，SHA-256 `b098bdd45890e85fe19218244a7e28460c3d7cb448dd82e81484c1ad7ee3f232`，本次增量 4 个对象 / 4.15 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-ad0378983235`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`，29 项 LAN/WAN 校验全通过，并已精确清理被替代的旧版整包与孤立增量对象。
+
+### 远程虚拟分辨率匹配本机当前屏幕（WPF 客户端）
+
+- ✅ [2026-12-31] 新增本机当前所在屏幕真实物理分辨率探测与「远程分辨率 · 匹配本机屏幕」控制面板，支持办公模式、插件视频与原协议（经辅助插件）一键将远程桌面匹配为本机当前显示器真实物理分辨率，并支持「恢复远程原分辨率」及持久化偏好「连接后自动匹配本机当前屏幕」。
+  - 改动文件：`src/Client.Wpf/NativeVideoWindow.Display.cs`（Win32 `MonitorFromWindow` + `GetMonitorInfoW` + `EnumDisplaySettingsExW` 精准读取当前窗口所在显示器物理分辨率与刷新率，不受 DPI 缩放或主副屏差异影响；窗口跨屏拖动时随 `LocationChanged` 实时刷新；封装 `display.resolution.status / match / restore` 收发与状态展示）、`NativeVideoWindow.Tools.cs`（`WindowsPreferences.AutoMatchDisplay` 持久化与原协议 `auxPlugin` 路由）、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.xaml.cs`；新增 `docs/design/display-resolution-match.md`、`docs/spec/display-resolution-match.md`、`docs/task/20261231_0940_远程虚拟分辨率匹配本机屏幕.md`。
+  - 验证结果：`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过；宿主 `HostTests` 1,232 项及 61 实机 5 阶段端到端（含 `1920×1080` / `2560×1440` / `3840×2160` 切换与断线自动还原）全通过。
+  - 发布同步：WPF `acf8e884834a`（序列号 `1798681702474`，589 文件，整包 `91,265,257 B`，SHA-256 `cb13330d6afb8e5b74018e885a37825e9dd941c4b11ed309873c62e193e65464`，本次增量 4 个对象 / 4.15 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-acf8e884834a`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全通过。
+
+### 单窗口独立显示（RemoteApp 模式）WPF 客户端
+
+- ✅ [2026-12-31] 修复单窗口模式下当前显示的远程窗口从任务栏消失的问题，并将任务栏图标改为按宿主匿名进程 `group` 分组（依然保持单窗口显示单个远程窗口；同进程多窗合并在同一个任务栏图标下不分离，新进程分离到另一个独立任务栏图标）。
+  - 改动文件：`src/Client.Wpf/Fusion/TaskbarEntry.cs`（`AppUserModelID` 改按进程 `G<group>` 分组，新增 `TaskbarIdentity.Refresh` 调用 Shell `ITaskbarList.DeleteTab / AddTab / ActivateTab` 强制刷新按钮与图标）、`Fusion/TaskbarFusion.cs`、`NativeVideoWindow.Small.cs`（主窗口进入单窗口时绑定目标进程 `AppUserModelID` 并刷新任务栏，退出时清除还原；顺带消除 `SmallWindowClick` 冗余空判断告警）、`NativeVideoWindow.Fusion.cs`（仅在任务栏刷新确认成功后才隐藏重复 `[远程]` 占位入口，绝不再丢图标）；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`HostTests` 1,220 项全通过，`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过。
+  - 发布同步：WPF `8f050119d748`（序列号 `1798646910398`，589 文件，整包 `91,260,857 B`，SHA-256 `ab31c0641f81c94bd6bf09fe8b3a7bebcb7112c23fdadc178fe8bfd9d1d0aa27`，本次增量 4 个对象 / 4.15 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-8f050119d748`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全通过。
+- ✅ [2026-12-30] 原协议与插件 H.264/HEVC 视频全面接入 RemoteApp 单窗口显示（D3D11 GPU `VideoProcessorSetStreamSourceRect` 零拷贝硬件裁切 + 编码分辨率自动映射），并同步落齐 5 项类本地窗口体验优化：
+  - 改动文件：`src/Shared/SingleWindowGeometry.cs`、`src/Client.Wpf/Media/OfficePlayback.cs`、`NativePlayback.cs`、`D3D11VideoHost.cs`、`Fusion/TaskbarEntry.cs`、`TaskbarFusion.cs`、`NativeVideoWindow.xaml`、`NativeVideoWindow.Small.cs`、`NativeVideoWindow.Fusion.cs`、`NativeVideoWindow.Input.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 5 项体验优化：① 消费宿主实时 `window.updated`（< 40 ms 同步最小化/最大化/菜单/标题）；② 消费 `window.cursor` 在 `WM_SETCURSOR` 实时切换本机原生系统光标；③ 右键菜单/下拉框向边缘外扩时通过 `AnchorExpandedWindow` 反向补偿 `Left/Top` 保持主应用画面零跳动；④ 任务栏去重（单窗口激活期间隐藏重复 `[远程]` 占位图标）+ 本机还原自动同步还原远端窗口；⑤ 新增「1:1 物理像素锐利显示」选项，以及单窗口系统菜单（`Alt+Space`/任务栏右键）快捷项与 `Ctrl+Shift+T` 置顶快捷键。
+  - 验证结果：`HostTests` 1,218 项全通过，`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Error 构建通过。
+  - 发布同步：WPF `889b7541596b`（序列号 `1798645356902`，589 文件，整包 `91,259,948 B`，SHA-256 `d3e986a4e7c703a60694e1cca9f3d545bf3df37ecdf31b4948f2f71208e0ce5a`，本次增量 4 个对象 / 4.14 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-889b7541596b`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全通过。
+- ✅ [2026-12-30] 接入宿主真实标题栏拖动监听（`windowMove` / `window.moveStart`）并全面贴近本机原生窗口体验：宿主支持 `windowMove` 时关闭客户端顶栏硬编码热区拦截（远程标题栏上的自定义按钮、标签页、搜索框及标签拖拽 100% 透传远端，仅当远端真正进入系统移动时才在左键仍按住状态下接管移动本机窗口），上沿全宽作为原生缩放边；同步远端应用标题与图标到本机窗口、启用 Windows 11 原生圆角阴影（`DWMWA_WINDOW_CORNER_PREFERENCE`）、放行单窗口小窗下的双向文本/图片/文件剪贴板同步，并在远端最小化时自动最小化本机窗口。
+  - 改动文件：`src/Client.Wpf/SmallWindowGeometry.cs`、`Fusion/TaskbarFusion.cs`、`NativeVideoWindow.Small.cs`、`NativeVideoWindow.Fusion.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.Tools.cs`、`NativeVideoWindow.ClipboardFiles.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`HostTests` 1,214 项全通过，`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过。
+  - 发布同步：WPF `7271e6926d6d`（序列号 `1798643194970`，589 文件，整包 `91,256,662 B`，SHA-256 `36d65444795e548cb43747439cd11cc13b1e1f5974b4ae06a79901db65c7d13c`，本次增量 4 个对象 / 4.14 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-7271e6926d6d`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全通过。
+- ✅ [2026-12-30] 单窗口模式自动切换无边框小窗（非置顶），按本机 DPI 换算并限幅到工作区使本机窗口与远程窗口保持等大；支持自由缩放（拖边松手后经 `window.resize` 同步远端尺寸），并支持在远程窗口顶部标题栏热区按下拖动 `≥ 6px` 时直接移动本机窗口（不误拖远端窗口，位移 `< 6px` 单击自动透传远端，保留标签页、菜单与右上角控制按钮可点）。
+  - 改动文件：`src/Shared/SingleWindowGeometry.cs`、`src/Client.Wpf/Media/D3D11VideoHost.cs`、`NativeVideoWindow.Small.cs`、`NativeVideoWindow.Fusion.cs`、`NativeVideoWindow.Input.cs`、`NativeVideoWindow.xaml.cs`、`../virtual-desktop-streamer/tests/HostTests/WindowCatalogChecks.cs`；同步更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`HostTests` 1,212 项全通过（含新增 7 项等大 DIP 换算、工作区限幅、标题栏热区与 6px 拖拽阈值单测）；`Client.Wpf`、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过。
+  - 发布同步：WPF `d9ea6961a6f6`（序列号 `1798642134864`，589 文件，整包 `91,255,490 B`，SHA-256 `7a5ba15d274e7fcd30410923e7ea65fe51f380dbd90a1a82c84f9b52a7512781`，本次增量 4 个对象 / 4.14 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-d9ea6961a6f6`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全通过。
+- ✅ [2026-12-30] 单窗口模式改为复用当前 WPF 主客户端窗口（`NativeVideoWindow`），点击本机任务栏不同 `[远程]` 图标时直接在主窗口内切换聚焦裁剪目标而不再新建多个 `RemoteAppWindow`；同步修复裁剪视图将远程底部任务栏露进画面的问题。
+  - 改动文件：删除 `src/Client.Wpf/Fusion/RemoteAppWindow.cs`；修改 `Media/OfficePlayback.cs`（主画布直接按 `OfficeCrop` 复制子矩形并以 `xSrc=0, ySrc=0` 顶向下绘制，修复 `StretchDIBits` 源 Y 坐标倒置偏移）、`NativeVideoWindow.Input.cs`（单窗口裁剪下的鼠标与滚轮坐标映射）、`Fusion/TaskbarFusion.cs`、`NativeVideoWindow.Fusion.cs`（主窗口尺寸变化 180 ms 防抖同步 `window.resize`）、`NativeVideoWindow.xaml`（开关文案调整为「单窗口显示（当前窗口）」）；更新 `docs/design/window-single.md`、`docs/spec/window-single.md`。
+  - 验证结果：`Client.Wpf`（`net10.0-windows`）、`WindowFusionSmoke`、`DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过，`HostTests` 1,205 项全通过。
+  - 发布同步：WPF `af66f1032069`（序列号 `1798640586226`，589 文件，整包 `91,253,716 B`，SHA-256 `e2fc3380cfeda4360d6411593f4411545f2689c1caf860e6bd2fd287d9043e82`，本次增量仅 4 个对象 / 4.1 MB）已同步至备份快照 `withplugin/AASC/Tools/StreamerBackups/clear-rfx-single-20261230-af66f1032069`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；Android `0.10 (v10)` 保持不变；LAN、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全部通过。
+- ✅ [2026-12-30] WPF 融合面板新增「单窗口独立显示（RemoteApp 模式）」开关，办公模式下点击本机任务栏 `[远程]` 入口可弹出独立原生 `RemoteAppWindow`，仅绘制目标窗口及所属弹窗区域，支持自由拖动、缩放同步远端尺寸（`window.resize`）、精准键鼠/滚轮/中文 IME 转发以及多远程单窗口自动切换焦点；关闭本地窗口仅隐藏本机视图，绝不关闭远端真实应用。
+  - 改动文件：新增 `src/Shared/SingleWindowGeometry.cs`、`src/Client.Wpf/Fusion/RemoteAppWindow.cs`；修改 `src/Client.Wpf/Client.Wpf.csproj`、`Media/OfficePlayback.cs`、`Fusion/TaskbarFusion.cs`、`NativeVideoWindow.Fusion.cs`、`NativeVideoWindow.xaml`。
+  - 验证结果：`Client.Wpf`（`net10.0-windows`）、`WindowFusionSmoke` 与 `DesktopWindowSmoke` 均 0 Warning / 0 Error 构建通过，`HostTests` 共 1,205 项回归全通过。另通过 `VD_ANDROID_DOTNET=~/.local/share/vd-client-dotnet/dotnet npm run build:android:gradle:release` 构建并签名发布 Android `0.10 (v10)`。
+  - 发布同步：WPF `e2ebf9b17ede`（序列号 `1798632532958`，589 文件含 69 LS1/LSFG 着色器，整包 `91,256,836 B`，SHA-256 `eeb0bf7f2f5da9674416ffe38fba5bb84b566d994d647fa5823e2f36f4b93ccc`，增量新增 7 个对象）与 Android `0.10 (v10)`（`33,967,543 B`，SHA-256 `e0f8cad1f16697c897ba1606b46f349bd66aecc54e4f8ac2b0fcbf5fefc5049a`，证书 `c83a55a6...` 验签通过）已同步至备份目录 `withplugin/AASC/Tools/`、`/mnt/AASC/build/virtual-desktop/` 与外网 `as@120.79.245.103:~/a/virtual-desktop/`；局域网、公网 IP 及 `https://c.aasc.us/mnt/virtual-desktop/` 29 项清单与大包校验全部通过。
+
 ### WPF 融合模式的远程任务栏
 
 - ✅ [2026-12-30] 在「控制中心 → 融合模式 · 本机任务栏」下新增「自动隐藏远程任务栏」。每次默认关闭。仅有权限的 Windows 连接显示，远程桌面上的应用提醒仍可能让任务栏保持可见。
   - 更新 `NativeVideoWindow.xaml`、`NativeVideoWindow.Fusion.cs`、`Fusion/TaskbarFusion.cs`，在窗口清单中合并开关请求和状态回执。更新 `DesktopWindowSmoke/Fusion.cs` 与 `WindowFusionSmoke` 的 `Taskbar.cs`、`PublicCard.cs`、`Burst.cs`。
   - arch0 交叉编译 0 错误。61 生产插件的视频与办公面板各通过 12 项。完整授权及缺少设置权限的公网办公界面分别通过 31、25 项。两次从旧版 `a1a0be02e51f` 升级至 `a55a6275e7a2`，公网手动、局域网自动下载及重启后 602 个文件校验通过。[自测记录](self-test.md#remote-taskbar)
   - 发布签名更新清单及 `virtual-desktop-client-wpf-win-x64.zip`，SHA-256 为 `7fbd3735575942102757c6ac87ffdc7e33c213ec0dc73d365eb62a3704cfd726`。备份文件 `VDClient-WPF-win-x64-20261230-Taskbar-a55a6275e7a2.zip`。
+
+### 办公传输 ClearCodec + RemoteFX 客户端解码与协商
+
+- ✅ [2026-12-30] WPF 与 Android 客户端新增 `officeRfx`（`vdf1.clear-rfx.4`）优先协商与纯 C# `ClearCodec + RemoteFX` 解码，未声明时无缝回退 `vdf1.copy-yuv.3` 与旧版 `VDF1`；界面实收格式显示 `Clear+RFX` / `Clear+RFX 无损`，`Reset` 时同步清空 ClearCodec 状态缓存并严格校验协议边界。
+  - 改动文件：`src/Shared/OfficeWire.cs`、新增 `OfficeClearCodec.cs` / `OfficeRemoteFx.cs`；`src/Client.Wpf/Client.Wpf.csproj`、`Media/OfficeCanvas.cs`、`Media/OfficePlayback.cs`、`Sessions/RemoteSession.cs`、`NativeVideoWindow.Ui.cs`、`NativeVideoWindow.VideoOptions.cs`；`android/Client.Android.csproj`、`android/OfficePlayback.cs`、`android/UnifiedActivity.Office.cs`；`tests/WindowFusionSmoke/Office.cs`、`PublicCard.cs`。
+  - 验证结果：`Client.Wpf`（`net10.0-windows`）与 `WindowFusionSmoke` 均 0 Warning / 0 Error 构建通过，`HostTests` 共享画布测试 1,184 项全通过；Android 端待在带 Android workload 的构建机出包并真机联验。
 
 ### Windows 前台切换与设备状态
 
@@ -128,6 +333,13 @@
   - `src/Shared/Desktop*.cs`、`OriginalTunnelClient.cs` 和 `PluginSessionClient.cs` 增加同一连接的 H.264、Opus、fMP4、屏幕选择、状态回执及附带转发。旧项目单独链接隧道源文件时不需要视频接收器。WPF 和 Android 在授权后可重连至同一设备并切换直达或中转。
   - [联验记录](self-test.md)包括 Note8 两轮局域网只读播放、横竖屏和断开返回，另有 WPF 隔离窗口 46 项及 83 条输入消息。生成本地 WPF `407b323c9d5d`、Android 常规 Debug 包，未改变公网或备份目录的分发版本。
 - ✅ [2026-12-27] 修复 `D3D11VideoHost.cs` 在 Ctrl 组合点击时重复切换焦点引起的提前释放。继续处理实际失焦，新增 `tests/DesktopWindowSmoke` 和 `check-native-input.cjs` 联合检查。工作台网页回归分别等待进入和退出画中画的释放消息。
+
+### WPF 与 Android 客户端分发
+
+- ✅ [2026-12-27] 将支持小窗输入及等比缩放的 WPF 和支持公网直达重试的 Android APK 同步到 `arch0` 的 `withplugin/AASC/Tools`、本地 `build/virtual-desktop` 和公网下载目录。更新[分发清单](https://c.aasc.us/mnt/virtual-desktop/manifest.json)，保留旧版备份，未更改 Streamer、Relay 和网页文件。
+  - WPF `458fcc322bf5` 更新 `NativeWpf/client` 和 `latest.txt`，逐项校验 `native-manifest.json` 的 596 个文件。公网同步 `Client.Wpf.exe`、`Client.Wpf.dll` 和 `virtual-desktop-client-wpf-win-x64.zip`（87,840,288 字节，SHA-256 `8bd0d06c1b3bfe1677171394e93727d0cc01b5eb5ac4a71593eed0b8df3cfcdf`）。
+  - Android arm64 Release 更新 `AndroidClient/virtual-desktop-client-v4.apk`、`package.json` 和公网 `virtual-desktop-client-android-arm64.apk`（30,920,843 字节，SHA-256 `845440c6fd47cce13efd6279a7ee557976f2734284b5b0a86ddc6a95c838cf3d`）。下载包通过签名及 16 KB 对齐检查，证书指纹与前版一致。版本仍为 `0.4`（`versionCode 4`），已安装 v4 的用户需手动下载覆盖安装。
+  - 从 `https://c.aasc.us/mnt/virtual-desktop/` 和客户端内置的 HTTP 地址分别下载 ZIP、APK、EXE、DLL 与清单，大小及 SHA-256 全部一致。HTTPS 压缩包内的 596 个文件及清单与备份逐字节一致。使用带更新检查的前一构建和新构建读取两份公网清单，前者识别 WPF 更新，后者未重复提示。
 
 ### WPF 可操作小窗
 

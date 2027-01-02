@@ -20,10 +20,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         public WebRtcBridge(string executable, string address, Func<RemoteReply, Task> reply, CancellationToken token, string bandwidth = "standard", string stunServer = "", int mediaUdpPort = 0)
             : this(executable,address,reply,token,bandwidth,stunServer,mediaUdpPort,false) { }
 
-        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
-        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun,pluginPort,enableForward,forwardOnly); }
+        internal static WebRtcBridge CreateOriginal(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string stunServer,int udpPort,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false,bool useQuic=false,bool turnTcp=false)
+        { return new WebRtcBridge(executable,address,reply,token,"standard",stunServer,udpPort,true,turnConfig,controller,allowRelayStun,pluginPort,enableForward,forwardOnly,useQuic,turnTcp); }
 
-        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false)
+        private WebRtcBridge(string executable,string address,Func<RemoteReply,Task> reply,CancellationToken token,string bandwidth,string stunServer,int mediaUdpPort,bool original,string? turnConfig=null,string? controller=null,bool allowRelayStun=false,int pluginPort=0,bool enableForward=false,bool forwardOnly=false,bool useQuic=false,bool turnTcp=false)
         {
             string normalizedStun=original && allowRelayStun
                 ? OriginalReverseService.NormalizeRelayStun(stunServer)
@@ -45,6 +45,10 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 arguments+=" --enable-forward";
             if(original && forwardOnly)
                 arguments+=" --forward-only";
+            if(original && useQuic)
+                arguments+=" --quic";
+            if(original && turnTcp)
+                arguments+=" --turn-tcp";
             stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             try {process = LocalWorker.Start(executable, arguments);}
             catch {stop.Dispose();throw;}

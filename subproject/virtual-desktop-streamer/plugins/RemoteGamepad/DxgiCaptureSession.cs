@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -7,20 +8,155 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
     internal sealed partial class DirectScreenCapture
     {
         private const int DxgiErrorNotFound = unchecked((int)0x887A0002);
+        private const uint MonitorInfoPrimaryFlag = 1;
+        private const int SmXVirtualScreen = 76;
+        private const int SmYVirtualScreen = 77;
+        private const int SmCxVirtualScreen = 78;
+        private const int SmCyVirtualScreen = 79;
 
-        /// <summary>主显示器及当前模式组成缓存代次；不依赖可能缓存旧结果的 DXGI 工厂。</summary>
-        private static string ReadDisplayTopology()
+        internal readonly struct MonitorDescriptor
         {
-            string inputDesktop = InputDesktop.ReadName();
-            InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
+            public MonitorDescriptor(int index, IntPtr handle, string deviceName, int left, int top, int width, int height, bool primary)
+            {
+                Index = index;
+                Handle = handle;
+                DeviceName = deviceName;
+                Left = left;
+                Top = top;
+                Width = width;
+                Height = height;
+                Primary = primary;
+            }
+
+            public int Index { get; }
+            public IntPtr Handle { get; }
+            public string DeviceName { get; }
+            public int Left { get; }
+            public int Top { get; }
+            public int Width { get; }
+            public int Height { get; }
+            public bool Primary { get; }
+        }
+
+        /// <summary>枚举当前交互桌面的全部活动显示器；主屏固定排在 index=0，其余按桌面坐标稳定排序。</summary>
+        internal static MonitorDescriptor[] EnumerateMonitors()
+        {
+            if (!IsSupported) return Array.Empty<MonitorDescriptor>();
+            List<MonitorDescriptor> raw = new List<MonitorDescriptor>();
+            MonitorEnumProc callback = (IntPtr hMon, IntPtr hdc, ref NativeRect rect, IntPtr data) =>
+            {
+                MonitorInfo info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+                if (GetMonitorInfo(hMon, ref info))
+                {
+                    int w = info.Monitor.Right - info.Monitor.Left;
+                    int h = info.Monitor.Bottom - info.Monitor.Top;
+                    if (w > 0 && h > 0)
+                    {
+                        raw.Add(new MonitorDescriptor(0, hMon, info.DeviceName ?? "",
+                            info.Monitor.Left, info.Monitor.Top, w, h,
+                            (info.Flags & MonitorInfoPrimaryFlag) != 0));
+                    }
+                }
+                return true;
+            };
+            try
+            {
+                EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
+            }
+            catch (Exception)
+            {
+                return Array.Empty<MonitorDescriptor>();
+            }
+            finally
+            {
+                GC.KeepAlive(callback);
+            }
+            if (raw.Count == 0) return Array.Empty<MonitorDescriptor>();
+            raw.Sort((a, b) =>
+            {
+                if (a.Primary != b.Primary) return a.Primary ? -1 : 1;
+                int cmpX = a.Left.CompareTo(b.Left);
+                if (cmpX != 0) return cmpX;
+                int cmpY = a.Top.CompareTo(b.Top);
+                if (cmpY != 0) return cmpY;
+                return StringComparer.OrdinalIgnoreCase.Compare(a.DeviceName, b.DeviceName);
+            });
+            MonitorDescriptor[] ordered = new MonitorDescriptor[raw.Count];
+            for (int i = 0; i < raw.Count; i++)
+            {
+                MonitorDescriptor item = raw[i];
+                ordered[i] = new MonitorDescriptor(i, item.Handle, item.DeviceName, item.Left, item.Top, item.Width, item.Height, item.Primary);
+            }
+            return ordered;
+        }
+
+        /// <summary>按序号解析目标显示器；越界或拔出时自动回退至主屏。</summary>
+        internal static MonitorDescriptor ResolveMonitor(int requestedIndex)
+        {
+            MonitorDescriptor[] all = EnumerateMonitors();
+            if (all.Length > 0)
+            {
+                int safe = requestedIndex >= 0 && requestedIndex < all.Length ? requestedIndex : 0;
+                return all[safe];
+            }
             IntPtr monitor = MonitorFromPoint(new NativePoint(), 1);
             MonitorInfo info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
             if (!GetMonitorInfo(monitor, ref info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            int w = info.Monitor.Right - info.Monitor.Left;
+            int h = info.Monitor.Bottom - info.Monitor.Top;
+            return new MonitorDescriptor(0, monitor, info.DeviceName ?? "", info.Monitor.Left, info.Monitor.Top, w, h, true);
+        }
+
+        /// <summary>将非主屏的画面归一化坐标 [0,1] 映射为 Windows 虚拟桌面 [0,1] 坐标，供 MOUSEEVENTF_VIRTUALDESK 注入。</summary>
+        internal static bool MapRectToVirtualDesktop(int monLeft, int monTop, int monWidth, int monHeight,
+            int virtLeft, int virtTop, int virtWidth, int virtHeight,
+            float x, float y, out float vx, out float vy)
+        {
+            vx = x;
+            vy = y;
+            if (monWidth <= 0 || monHeight <= 0 || virtWidth <= 0 || virtHeight <= 0) return false;
+            float clampedX = x < 0f ? 0f : (x > 1f ? 1f : x);
+            float clampedY = y < 0f ? 0f : (y > 1f ? 1f : y);
+            double px = monLeft + clampedX * Math.Max(1, monWidth - 1);
+            double py = monTop + clampedY * Math.Max(1, monHeight - 1);
+            double nx = (px - virtLeft) / Math.Max(1, virtWidth - 1);
+            double ny = (py - virtTop) / Math.Max(1, virtHeight - 1);
+            vx = (float)(nx < 0d ? 0d : (nx > 1d ? 1d : nx));
+            vy = (float)(ny < 0d ? 0d : (ny > 1d ? 1d : ny));
+            return true;
+        }
+
+        /// <summary>若当前选中的显示器不是主屏，将其归一化鼠标坐标换算到虚拟桌面坐标系。</summary>
+        internal static bool TryMapToVirtualDesktop(int monitorIndex, float x, float y, out float vx, out float vy)
+        {
+            vx = x;
+            vy = y;
+            if (!IsSupported || monitorIndex <= 0) return false;
+            MonitorDescriptor target = ResolveMonitor(monitorIndex);
+            if (target.Primary) return false;
+            int vLeft = GetSystemMetrics(SmXVirtualScreen);
+            int vTop = GetSystemMetrics(SmYVirtualScreen);
+            int vWidth = GetSystemMetrics(SmCxVirtualScreen);
+            int vHeight = GetSystemMetrics(SmCyVirtualScreen);
+            return MapRectToVirtualDesktop(target.Left, target.Top, target.Width, target.Height,
+                vLeft, vTop, vWidth, vHeight, x, y, out vx, out vy);
+        }
+
+        private int SelectedMonitorIndex() => selectMonitorIndex != null ? Math.Max(0, selectMonitorIndex()) : 0;
+
+        private IntPtr ResolveTargetMonitorHandle() => ResolveMonitor(SelectedMonitorIndex()).Handle;
+
+        /// <summary>当前选中显示器及模式组成缓存代次；不依赖可能缓存旧结果的 DXGI 工厂。</summary>
+        private string ReadDisplayTopology()
+        {
+            string inputDesktop = InputDesktop.ReadName();
+            InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
+            MonitorDescriptor target = ResolveMonitor(SelectedMonitorIndex());
             DisplayMode mode = new DisplayMode { Size = (ushort)Marshal.SizeOf(typeof(DisplayMode)) };
-            if (!EnumDisplaySettingsEx(info.DeviceName, -1, ref mode, 0))
-                throw new InvalidOperationException("无法查询主显示器当前模式");
-            return string.Join("/", monitor.ToInt64(), info.DeviceName, info.Monitor.Left, info.Monitor.Top,
-                info.Monitor.Right, info.Monitor.Bottom, mode.Width, mode.Height, mode.Orientation,
+            if (!EnumDisplaySettingsEx(target.DeviceName, -1, ref mode, 0))
+                throw new InvalidOperationException("无法查询目标显示器当前模式");
+            return string.Join("/", target.Index, target.Handle.ToInt64(), target.DeviceName, target.Left, target.Top,
+                target.Left + target.Width, target.Top + target.Height, mode.Width, mode.Height, mode.Orientation,
                 mode.BitsPerPixel, mode.Frequency, inputDesktop);
         }
 
@@ -33,14 +169,16 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             // 保留最近一次成功采集的类别，供实机诊断区分鼠标更新与桌面内容更新。
             internal bool LastFramePointerOnly { get; private set; }
 
-            public DxgiSession()
+            public DxgiSession() : this(MonitorFromPoint(new NativePoint(), 1)) { }
+
+            public DxgiSession(IntPtr targetMonitor)
             {
                 IntPtr factory = IntPtr.Zero, adapter = IntPtr.Zero, output = IntPtr.Zero, output1 = IntPtr.Zero;
                 try
                 {
                     Guid iid = new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
                     ThrowOnHr(CreateDXGIFactory1(ref iid, out factory), "创建 DXGI 工厂");
-                    IntPtr primary = MonitorFromPoint(new NativePoint(), 1);
+                    IntPtr target = targetMonitor != IntPtr.Zero ? targetMonitor : MonitorFromPoint(new NativePoint(), 1);
                     bool found = false;
                     for (uint adapterIndex = 0; !found; adapterIndex++)
                     {
@@ -53,13 +191,13 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                             if (hr == DxgiErrorNotFound) break;
                             ThrowOnHr(hr, "枚举显示输出");
                             ThrowOnHr(GetComSlot<DxgiOutputGetDescDelegate>(output, 7)(output, out OutputDesc description), "读取显示输出");
-                            found = description.AttachedToDesktop != 0 && description.Monitor == primary;
+                            found = description.AttachedToDesktop != 0 && description.Monitor == target;
                             if (found) break;
                             ReleaseCom(ref output);
                         }
                         if (!found) ReleaseCom(ref adapter);
                     }
-                    if (!found) throw new InvalidOperationException("DXGI 未找到当前主显示器");
+                    if (!found) throw new InvalidOperationException("DXGI 未找到当前目标显示器");
                     // 显式适配器要求 UNKNOWN 驱动类型，避免默认设备属于另一块 GPU。
                     ThrowOnHr(D3D11CreateDevice(adapter, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, D3d11SdkVersion, out device, out _, out context), "创建 D3D11 设备");
                     Guid iidOutput = IidDxgiOutput1;
@@ -176,10 +314,12 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             [FieldOffset(176)] public uint Height;
             [FieldOffset(184)] public uint Frequency;
         }
+        private delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, ref NativeRect rect, IntPtr data);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DxgiOutputGetDescDelegate(IntPtr self, out OutputDesc desc);
         [DllImport("dxgi.dll")] private static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr factory);
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
+        [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumDisplaySettingsEx(string deviceName, int modeNumber, ref DisplayMode mode, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool EnumDisplaySettingsEx(string deviceName, int modeNumber, ref DisplayMode mode, uint flags);
     }
 }

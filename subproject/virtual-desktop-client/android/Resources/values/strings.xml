@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vd_host_a11y_desc">允许 Virtual Desktop 插件宿主在本机执行用户授权的远程点击、滑动与导航按键操作。</string>
+</resources>

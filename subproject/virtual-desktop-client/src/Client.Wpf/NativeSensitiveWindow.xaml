@@ -1,0 +1,20 @@
+<Window x:Class="VirtualDesktopClient.NativeSensitiveWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="敏感文本一次性确认 · Virtual Desktop" Width="480" SizeToContent="Height"
+    ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+    Background="#F0F4F7" Foreground="#18243B" FontSize="14">
+  <Border Margin="18" Background="White" CornerRadius="12" Padding="18">
+    <StackPanel>
+      <TextBlock Text="检测到可能包含敏感信息的剪贴板文本" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Summary" TextWrapping="Wrap" Foreground="#364C6B" Margin="0,10,0,12"/>
+      <TextBlock Text="为保护隐私，本窗口不显示正文内容。允许后仅对本次复制生效，不会永久放行或更改自动同步设置。"
+                 TextWrapping="Wrap" Foreground="#5B6E87" FontSize="12" Margin="0,0,0,16"/>
+      <WrapPanel HorizontalAlignment="Right">
+        <Button x:Name="AllowOnce" Content="仅本次复制" Click="AllowClick" Padding="14,7" Margin="0,0,8,0"/>
+        <Button x:Name="Cancel" Content="取消" IsCancel="True" IsDefault="True" Click="CancelClick"
+                Padding="16,7" Background="#195DD8" Foreground="White" FontWeight="SemiBold"/>
+      </WrapPanel>
+    </StackPanel>
+  </Border>
+</Window>

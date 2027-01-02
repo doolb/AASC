@@ -14,8 +14,7 @@ namespace Aasc.Streamer.Plugin.Host
     {
         private const string AdapterType="Aasc.Streamer.PluginEncoderV1";
         private static readonly ConditionalWeakTable<object,State> States=new ConditionalWeakTable<object,State>();
-        private static readonly Guid ExpectedMvid=new Guid("6dea84b4-ba87-49a9-9c29-1ffaa8932b17");
-        private static Module? vendor;
+        private static VendorMetadataResolver? vendor;
         private static NativeEncoderConfiguration? configuration;
         private static FieldInfo? forwardConfiguration;
         private static readonly object PolicyGate=new object();
@@ -52,13 +51,14 @@ namespace Aasc.Streamer.Plugin.Host
         public static void Install()
         {
             var assembly=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name=="VirtualDesktop.Streamer");
-            if(assembly==null || assembly.ManifestModule.ModuleVersionId!=ExpectedMvid) return;
-            var type=assembly.GetType(AdapterType);
+            var resolved=VendorMetadataResolver.TryCreate(assembly);
+            if(resolved==null) return;
+            var type=resolved.Assembly.GetType(AdapterType);
             if(type==null) { Trace.TraceWarning("当前Streamer未安装插件编码挂钩"); return; }
             // 先完成契约绑定，最后才发布创建委托，避免部分初始化时返回缺少回调的代理。
-            configuration=NativeEncoderConfiguration.Bind(assembly.ManifestModule);
+            configuration=NativeEncoderConfiguration.Bind(resolved);
             forwardConfiguration=type.GetField("ForwardConfiguration",BindingFlags.Public|BindingFlags.Instance);
-            vendor=assembly.ManifestModule;
+            vendor=resolved;
             type.GetField("Dispatch")!.SetValue(null,new Func<object,int,object[],object?>(Dispatch));
             var captureHook=type.GetField("FrameCaptured");
             NativeFrameGate.Supported=captureHook!=null;
@@ -130,7 +130,7 @@ namespace Aasc.Streamer.Plugin.Host
                 }
             }
         }
-        private static object? InvokeOriginal(State state,int token,object[] arguments) => vendor!.ResolveMethod(token)!.Invoke(state.Original,arguments);
+        private static object? InvokeOriginal(State state,int token,object[] arguments) => vendor!.ResolveMethod(token).Invoke(state.Original,arguments);
         private static object? ForwardOriginal(object owner,State state,int token,object[] arguments)
         {
             // 新代理的 setter 已实时转发通知。旧代理与 Compute 回退在进入原厂前补发差异。

@@ -9,3 +9,16 @@
 创建或改动的回执中若无唯一归属、模式未生效或目标被替换 → 标为未知并要求刷新；失败禁止盲目重发
 退出 / 断线 → 清理本轮状态，等待宿主按本连接归属恢复，不修改常驻默认值
 ```
+
+```text
+远程 Display / 多显示器切换（Android 与 WPF 对齐）：
+  办公 / 插件会话（UnifiedActivity.Display / NativeVideoWindow.Display）：
+    解析 session.ready 与 desktop.displays 中的 x11Display/x11Displays 与 monitor/screens
+    仅当 x11Displays.Length > 0 或 screens.Length > 1 时显示切换面板
+    切换前先通过 StopForToolsAsync 确认停流 → 发送 config.set (scope: "desktop.x11Display" | "desktop.monitor", target)
+    收到 desktop.displays / config.current 后刷新选项，若切换前正在播放则自动重开画面
+  原协议直连 / 公网聚合会话（DirectSession / DirectRemoteSession / MainActivity / NativeVideoWindow）：
+    读取 SharedStreamerSettings.CanSwitchMonitor，暴露 SwitchMonitor() 在 NetMessagingClient 上发送 MessageType.SwitchMonitor + ForceKeyFrame
+    Windows 多屏宿主与 LinuxUnifiedHost 均原生响应 SwitchMonitor 轮切屏幕/会话
+    同时监听辅助插件 auxPlugin 的 session.ready / desktop.displays / config.current，Linux 宿主支持按名称热切 X11 DISPLAY 不断连
+```

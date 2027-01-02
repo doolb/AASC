@@ -38,7 +38,8 @@
 网页入口 = 独立端口 GET / 或管理路由 /web/remote-gamepad/ → 公开静态网页；GetPage 返回 text/html，Host 添加 UTF-8 → CSP 允许当前绑定主机的 WebSocket 端口，禁止任意其他主机
 WebSocket = GET /session；拒绝 URL 查询参数；最多十二工作连接，JSON 最大 4096 字节
 认证 = 五秒内首条 {type:session.authenticate,token} → 主域验证现有 Bearer 令牌或校验真实本机网页资格 → 清除帧中令牌 → 失败回 session.error/unauthorized 并有界关闭；成功才 OpenSession 并发送 session.ready 能力
-音频消息 = audio.start → StartAudio → audio.ready 包含 sampleRate/channels/bitsPerSample → 异步发送二进制 PCM；慢发送超过两秒取消并关闭
+音频消息 = audio.start → StartAudio → audio.ready 包含 sampleRate/channels/bitsPerSample → 异步发送二进制 PCM（复用带类型前缀缓冲与可重置发送超时，连续入队帧可单包合并发送）；慢发送超过两秒取消并关闭
+办公模式优化 = OfficeStream 在空闲且无待补清区域时优先调用可选 IOfficeWaitable 事件阻塞等待（如 Linux poll(xcb_fd)），否则回退有界 Task.Delay；OfficeEncoder 对整区变化先测 Copy 滚动位移再拷贝 scratch；OfficeClearCodec 采用 8 字节展开哈希与 Span.SequenceEqual 加速图元查重（线协议不变）；OfficeRemoteFx 采用行优先 SSE4.2 Vector128<int> 5/3 DWT/量化、RLGR 零游程快跳，以及多核场景下对多个纯 RemoteFX 独立区域并行编码（ClearCodec 保持确定性顺序维护图元缓存一致）
 输入消息 = input.send + kind/规范字段 → 主域校验并注入 → input.accepted；input.release → 释放所属输入
 保活 = session.ping → session.pong；十五秒无控制消息则关闭；网页每五秒发送 ping
 非法消息 = 未知 type/kind、超长、二进制请求、无效 JSON 或字段范围 → 受控错误并关闭；不记录认证帧或令牌
@@ -163,4 +164,24 @@ input.touch → kind = start / frame / end / cancel，contacts 为整数三元�
 每次桌面采集生成新的 tabletStream（32 位十六进制会话内标识），video.ready 仅在可用时附 tabletTouch 与 tabletStream
 客户端 input.touch 必须带本次 tabletStream；标识只防止换源串帧，授权仍由独立委派、当前会话和输入占用核对
 旧标识或已停播 → 拒绝，不能释放新会话。普通输入的 input.release 仍可随时取消本会话触点
+```
+
+```text
+Windows 多显示器枚举与采集切换（desktop.monitor）：
+  DirectScreenCapture.EnumerateMonitors():
+    调用 EnumDisplayMonitors + GetMonitorInfoW + EnumDisplaySettingsExW 枚举活动显示器
+    主屏固定排在 index=0，其余显示器按系统坐标 (Left, Top) 稳定排序，返回 { index, handle, deviceName, left, top, width, height, primary }
+  DirectScreenCapture(Func<int>? selectMonitorIndex):
+    ReadDisplayTopology() 解析目标显示器（越界/拔出回退主屏），将 monitorIndex + handle + bounds + mode 拼入指纹
+    DxgiSession(IntPtr targetMonitor) 匹配 description.Monitor == targetMonitor
+    ReadGdi() 按目标显示器 (Left, Top, Width, Height) 执行 BitBlt
+  RemoteGamepadPlugin:
+    持有当前 monitorIndex（默认 0）并注入 DirectScreenCapture 工厂与快照实例；可选接受 readScreens / switchMonitor 回调（Linux 对称透传）
+    session.ready 下发 monitor 与 screens（RemoteScreenItem[]）
+    config.set (scope == "desktop.monitor", 需 display 权限):
+      解析目标 index 并校验有效范围 → 停止当前活动办公流、重置单窗口裁剪 → 更新 monitorIndex → 广播 desktop.displays 与 config.current
+    副屏绝对鼠标坐标映射：
+      Windows 办公/插件模式收到 MouseMove 且 VirtualDesktop == false 且当前选中显示器非主屏（或偏移非 0）时，
+      按目标显示器边界与虚拟桌面范围 (SM_XVIRTUALSCREEN..SM_CYVIRTUALSCREEN) 换算为 [0,1] 并置 VirtualDesktop = true，
+      复用 NativeMediaBackend 现有 MOUSEEVENTF_VIRTUALDESK 注入路径（兼容负坐标与任意拼接布局）
 ```

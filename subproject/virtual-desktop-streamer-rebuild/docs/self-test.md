@@ -1,5 +1,14 @@
 # 自测与分阶段验证记录
 
+<a id="native-admin"></a>
+## 2027-01-01 · 原生会话本地管理
+
+在 `virtual-desktop-client` 目录执行 `npm run test:native-desktop -- --stress`，其中 `scripts/test-native-admin.py` 把 `VD_TEST_LINUX_HOST` 指向本地构建的 LinuxUnifiedHost。所有文件、证书及服务创建在本轮临时目录，清除 DISPLAY 和 VD_ACCOUNT 后运行。
+
+- 全新目录初始化成功，重复初始化被拒绝。证书、口令和策略仅当前用户可读。重新查询的指纹与初始化一致。
+- 目标登记、错误参数拒绝、只读屏幕检查、移除、授权及本机列表正确。活动连接可见，按 ID 停止后不再列出，撤权后重连失败。
+- 现场未重启或替换用户正在使用的 X11、办公或原协议服务。媒体验证详见[网关记录](../../virtual-desktop-streamer/docs/self-test.md#native-targets)。
+
 <a id="fusion-20261229"></a>
 ## 2026-12-29 · Linux X11 统一宿主、办公与 WPF 融合
 

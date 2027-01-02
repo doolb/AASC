@@ -272,3 +272,43 @@ TCP 非法帧 → 头不足时丢弃，超长 OPEN 拒绝，已有流超长 DATA
 UDP 数据报 → 逐包校验，按 flowId 固定目标和回包来源，限制并发与队列
 停止 → 取消在途工作、关闭转发 socket、等待回收，保留原厂会话隔离
 ```
+
+
+## 双栈 OfficeTransport（pion/ice/v4 + QUIC）通用隧道与反向端口转发
+
+```text
+OfficeTransport 通用隧道模式（tools/OfficeTransport/tunnel.go）=
+  settings 新增可选 Mode（空或 "office" 保持既有办公模式不变；"tunnel" 进入通用多路隧道模式）
+  复用完全相同的 identity()、newICE()（UDP4 + UDP6 全网卡全局单播 + STUN srflx / TURN relay）、gather()、addCandidates()、credentials()、dialICE()、selected()、establish()
+  tunnel 模式 QUIC 配置：MaxIncomingUniStreams = 16，单流接收窗口 1–16 MiB，连接窗口 2–32 MiB
+  支持 8 条独立单向有序流（通道号 30..37，最大单帧 32 KiB）：
+    30=Messaging, 31=Input, 32=Video, 33=Audio, 34=Discovery, 35=Plugin, 36=ForwardTcp, 37=ForwardUdp
+  每条流独立发送队列（ForwardUdp 满时丢弃新包防阻塞），彼此零队头阻塞
+
+宿主能力协商与进程拉起 =
+  RemoteGamepadPlugin(session.ready) 新增 originalTunnelQuic = originalAllowed && BrowserMedia 与 OfficeTransport 均存在
+  OriginalTlsGateway(gateway.ready) 新增 quicTunnel = pluginQuic && OfficePeer.Installed
+  rtc.original.offer 新增可选 transport("quic"|"webrtc") 与 turnTcp(bool)
+  当 transport == "quic" 时：
+    RemoteGamepadPlugin 沿用 MediaLease.Gate 与 native_session_active 独占保护，以 --quic（及 --turn-tcp）参数启动 BrowserMedia --original-tunnel
+    OriginalTunnelProgram 启动 OriginalQuicTunnelPeer：
+      启动本机 OfficePeer(mode="tunnel", server=true, stun/turn)
+      → 收集 IPv4+IPv6 候选并回复 rtc.answer（候选 JSON）
+      → 喂入对端候选，完成双栈 ICE + QUIC 握手后报告 rtc.state="connected"
+      → 按 forwardOnly / enablePlugin / enableForward 挂载与 SIPSorcery 版完全一致的 OriginalProtocolTunnel、Opus、InputBitrateCap、Plugin 辅助通道及 ForwardTunnelHost
+
+宿主双向端口转发引擎（ForwardTunnelHost）=
+  基于 ITunnelChannel（同时支持 SIPSorcery RTCDataChannel 与 QuicTunnelChannel）
+  保留既有正向操作码（ForwardTcp 1..6，ForwardUdp 1..3）
+  新增反向监听与转发：
+    ForwardTcp:
+      10 RevListenReq(listenId, { protocol, port, bindAll }) → 校验 port ∈ [1024, 65535]、监听总数 ≤ 16；默认绑 127.0.0.1（bindAll=true 绑 0.0.0.0）
+      → 成功回 11 RevListenOk，失败回 12 RevListenErr（invalid_port / limit_reached / port_in_use）
+      13 RevUnlisten(listenId) → 关闭监听及所属反向流
+      TCP 入站连接 → 分配 streamId（总反向 TCP 流 ≤ 64），发 14 RevTcpAccept(streamId, 4B listenId) → 等待 15 RevTcpAcceptOk（10s 超时或 16 RevTcpAcceptErr 关闭）→ 双向传输 17 RevTcpData / 18 RevTcpFin / 19 RevTcpRst
+    ForwardUdp:
+      UDP 入站数据报（≤ 16000 B）→ 按源端点映射 flowId（总反向 UDP 流 ≤ 128），发 10 RevUdpH2C(flowId, 4B listenId + payload)
+      收到 11 RevUdpC2H(flowId, payload) → 原路发回对应远端源端点并刷新活跃时间
+      收到 12 RevUdpClose(flowId) 或 60s 空闲 → 释放 flow
+    通道关闭或 StopAsync → 立即关闭全部反向监听、TCP 连接与 UDP 流
+```

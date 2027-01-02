@@ -105,9 +105,9 @@ def request(ws, kind, **args):
     raise TimeoutError(kind)
 
 
-def first_frame(ws):
+def first_frame(ws, extensions="vdf1.clear-rfx.4"):
     stream = uuid.uuid4()
-    send(ws, "office.start", id=stream.hex, kind="balanced", data="vdf1.copy-palette-filter.2")
+    send(ws, "office.start", id=stream.hex, kind="balanced", data=extensions)
     ready = False
     for part in range(128):
         packet = ws.recv()
@@ -123,9 +123,57 @@ def first_frame(ws):
             raise ValueError("首帧必须是当前 Xvnc 的整屏")
         if last:
             send(ws, "office.ack", id=stream.hex, data="1")
-            print("通过 实时办公首帧 800×600", flush=True)
+            send(ws, "video.stop")
+            print(f"通过 实时办公首帧 800×600 ({extensions})", flush=True)
             return
     raise TimeoutError("办公首帧")
+
+
+def resolution_and_single_window(ws, hello):
+    check(hello.get("officeRfx") and hello.get("windowSingle") and hello.get("windowMove")
+          and hello.get("displayResolution") and bool(hello.get("hostName"))
+          and hello.get("x11Display") == os.environ["DISPLAY"]
+          and len(hello.get("x11Displays") or []) >= 1,
+          "session.ready 宣告 officeRfx / windowSingle / windowMove / displayResolution / hostName / x11Displays")
+
+    listed = request(ws, "list")
+    items = {item["title"]: item for item in listed.get("windows", [])}
+    blue = items["VD-Blue"]
+    check(bool(blue.get("group")) and blue.get("width", 0) > 0, "window.list 返回匿名进程分组与边界")
+
+    act = request(ws, "activate", target=blue["id"], noMaximize=True)
+    check(act.get("type") == "window.activated" and act.get("windowBounds", {}).get("width", 0) > 0,
+          "单窗口 noMaximize 激活返回边界")
+    time.sleep(0.12)
+    resized = request(ws, "resize", target=blue["id"], width=360, height=280)
+    check(resized.get("type") == "window.resized" and resized.get("windowBounds", {}).get("width", 0) >= 350,
+          "X11 单窗口远程缩放生效")
+    cropped = request(ws, "crop", target=blue["id"])
+    check(cropped.get("type") == "window.cropped", "单窗口聚焦裁剪生效")
+    request(ws, "crop", target="")
+
+    def rpc(msg_type, rid, **extra):
+        send(ws, msg_type, id=rid, **extra)
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            raw = ws.recv()
+            if isinstance(raw, str):
+                reply = json.loads(raw)
+                if reply.get("id") == rid:
+                    return reply
+        raise TimeoutError(msg_type)
+
+    st = rpc("display.resolution.status", "res-st")
+    check(st.get("type") == "display.resolution.current" and json.loads(st["data"])["width"] == 800,
+          "X11 初始分辨率 800x600")
+    matched = rpc("display.resolution.match", "res-m", width=1280, height=720, data="nearest")
+    mdata = json.loads(matched["data"])
+    check(matched.get("type") == "display.resolution.current" and mdata["active"] and mdata["width"] == 1280 and mdata["height"] == 720,
+          "X11 虚拟分辨率动态切换至 1280x720")
+    restored = rpc("display.resolution.restore", "res-r")
+    rdata = json.loads(restored["data"])
+    check(restored.get("type") == "display.resolution.current" and not rdata.get("active") and rdata["width"] == 800 and rdata["height"] == 600,
+          "X11 虚拟分辨率还原至 800x600")
 
 
 def desktop_guard(ws):
@@ -238,6 +286,7 @@ def run(folder):
                 until(visible, "等待测试窗口、注册清单和图标就绪")
                 with authenticated(url, account) as (ws, hello):
                     check(hello.get("windowSwitch"), "重连发现窗口管理器")
+                    resolution_and_single_window(ws, hello)
                     desktop_guard(ws)
                 with authenticated(url, account) as (ws, hello):
                     activations(ws, folder)

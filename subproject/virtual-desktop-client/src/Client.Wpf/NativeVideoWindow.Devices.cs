@@ -20,7 +20,7 @@ public partial class NativeVideoWindow
 
     // 两种目录共用标题、状态、地址及操作行。按钮直接绑定当前记录，不依赖行号。
     private Border DirectoryCard(string name,string endpoint,string state,bool ready,string details,
-        Button primary,Button? secondary,Button? office,StackPanel extra)
+        Button primary,Button? secondary,Button? office,StackPanel extra,Button? nativeMenu=null)
     {
         StackPanel body=new();
         Border card=new(){Style=(Style)FindResource("PageCard"),Child=body};
@@ -41,6 +41,7 @@ public partial class NativeVideoWindow
         actions.Children.Add(primary);
         if(office!=null)actions.Children.Add(office);
         if(secondary!=null)actions.Children.Add(secondary);
+        if(nativeMenu!=null)actions.Children.Add(nativeMenu);
         StackPanel more=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
         Button toggle=new(){Content="更多"};
         toggle.Click+=(_,_)=>{
@@ -82,7 +83,7 @@ public partial class NativeVideoWindow
         }
         void Busy()
         {
-            if(connecting||session!=null||disconnecting||checkingLocal)throw new InvalidOperationException("请先结束当前连接或检查");
+            if(connecting||session!=null||nativeSession!=null||disconnecting||checkingLocal)throw new InvalidOperationException("请先结束当前连接或检查");
         }
 
         void Render()
@@ -90,9 +91,25 @@ public partial class NativeVideoWindow
             string? previous=selectedPublicId;
             DeviceRow[] rows=DeviceRow.Join(list,links,linkScope,publicHosts);
             DeviceRow[] visible=DeviceRow.Filter(rows,DeviceSearch.Text,FavoritesOnly.IsChecked==true,PublicReadyOnly.IsChecked==true);
-            DeviceCount.Text=DeviceRow.Count(rows,visible.Length);
-            PublicEmpty.Visibility=visible.Length==0?Visibility.Visible:Visibility.Collapsed;
-            PublicEmpty.Text=rows.Length==0?"还没有设备。可手动连接或绑定公网账号。":"没有匹配项，请调整关键词或筛选条件。";
+            VirtualDesktopClient.Native.NativeProfile[] nativeAll=[];
+            if(nativeProfiles!=null)
+            {
+                try{nativeAll=nativeProfiles.Load();}
+                catch(Exception){nativeAll=[];}
+            }
+            string query=DeviceSearch.Text.Trim();
+            bool favOnly=FavoritesOnly.IsChecked==true,readyOnly=PublicReadyOnly.IsChecked==true;
+            var nativeVisible=readyOnly?[]:nativeAll.Where(p=>
+                (!favOnly || p.Favorite) &&
+                (query.Length==0 || p.Label.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+                 p.Host.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+                 p.Gateway.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+                 p.TargetName.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+                 p.ProtocolLabel.Contains(query,StringComparison.OrdinalIgnoreCase))).ToArray();
+            int totalAll=rows.Length+nativeAll.Length,totalShown=visible.Length+nativeVisible.Length;
+            DeviceCount.Text=totalAll==0?"我的设备":totalShown==totalAll?$"我的设备 · {totalAll}":$"我的设备 · {totalShown}/{totalAll}";
+            PublicEmpty.Visibility=totalShown==0?Visibility.Visible:Visibility.Collapsed;
+            PublicEmpty.Text=totalAll==0?"还没有设备。可手动连接或绑定公网账号。":"没有匹配项，请调整关键词或筛选条件。";
             PublicHostsList.Items.Clear();
             foreach(DeviceRow row in visible)
             {
@@ -198,10 +215,63 @@ public partial class NativeVideoWindow
                     extra.Children.Add(association);
                     extra.Children.Add(ActionButton("删除公网电脑","publicRemoveHost",button=>PublicRemoveHostClick(button,new RoutedEventArgs()),true));
                 }
-                Border card=DirectoryCard(row.Title,row.Summary,row.Badge,row.Ready,string.Join("\n",details),primary,forward,office,extra);
+                Button nativeDrop=new(){Content="VNC / RDP ▾"};
+                AutomationProperties.SetAutomationId(nativeDrop,"cardNativeMenu");
+                ContextMenu dropMenu=new();
+                MenuItem vncItem=new(){Header="VNC 连接"};
+                vncItem.Click+=(_,_)=>Guard(()=>{if(!Current())return;OpenNativeShortcutFromCard("vnc",row);});
+                MenuItem rdpItem=new(){Header="RDP 连接"};
+                rdpItem.Click+=(_,_)=>Guard(()=>{if(!Current())return;OpenNativeShortcutFromCard("rdp",row);});
+                dropMenu.Items.Add(vncItem);
+                dropMenu.Items.Add(rdpItem);
+                nativeDrop.ContextMenu=dropMenu;
+                nativeDrop.Click+=(_,_)=>{dropMenu.PlacementTarget=nativeDrop;dropMenu.IsOpen=true;};
+                Border card=DirectoryCard(row.Title,row.Summary,row.Badge,row.Ready,string.Join("\n",details),primary,forward,office,extra,nativeDrop);
                 card.Margin=new Thickness(0);
                 item.Content=card;
                 AutomationProperties.SetName(item,row.Title);
+                PublicHostsList.Items.Add(item);
+            }
+            // 将收藏和最近的 VNC / RDP / Android 手机记录直接合入「我的设备」卡片列表。
+            foreach(var profile in nativeVisible)
+            {
+                ListBoxItem item=new(){Tag=profile};
+                bool Current()=>!closed&&!closing&&PublicHostsList.Items.Contains(item);
+                bool active=nativeSession!=null && nativeActiveProfile?.Id==profile.Id;
+                string title=profile.Name.Length>0?profile.Name:profile.Route==VirtualDesktopClient.Native.NativeRoute.Direct?profile.Host:profile.TargetName.Length>0?profile.TargetName:profile.Gateway;
+                string endpoint=$"{profile.ProtocolLabel} · {VirtualDesktopClient.Native.NativeChoices.RouteName(profile.Route)} · " +
+                    (profile.Route==VirtualDesktopClient.Native.NativeRoute.Direct?$"{profile.Host}:{profile.Port}":
+                    VirtualDesktopClient.Native.NativeChoices.IsPhone(profile.Route)?$"{profile.Gateway}:{profile.GatewayPort}":$"{profile.Gateway} / {profile.TargetName}");
+                string badge=active?"已连接":profile.Favorite?"★ 收藏":"最近";
+                Button connectBtn=new(){Content=active?"进入工作台":"连接"};
+                AutomationProperties.SetAutomationId(connectBtn,"nativeCardConnect");
+                connectBtn.Click+=(_,_)=>Guard(()=>{if(!Current())return;ActivateSavedNativeCard(profile);});
+                Button editBtn=new(){Content="编辑"};
+                editBtn.Click+=(_,_)=>Guard(()=>{if(!Current())return;FillNativeProfile(profile,switchMode:true);ConnectionMode.BringIntoView();});
+                StackPanel extra=new();
+                WrapPanel moreActions=new(){Margin=new Thickness(-4,0,0,0)};
+                Button favBtn=new(){Content=profile.Favorite?"取消收藏":"收藏"};
+                favBtn.Click+=(_,_)=>Guard(()=>{
+                    if(!Current()||nativeProfiles==null)return;
+                    nativeProfiles.Save(profile with{Favorite=!profile.Favorite});
+                    if(nativeCurrent.Id==profile.Id)nativeCurrent=nativeCurrent with{Favorite=!profile.Favorite};
+                    Render();
+                });
+                Button removeBtn=new(){Content="移除记录"};
+                removeBtn.Click+=(_,_)=>Guard(()=>{
+                    if(!Current()||nativeProfiles==null)return;
+                    nativeProfiles.Save(profile,remove:true);
+                    if(nativeCurrent.Id==profile.Id)NativeNewClick(this,new RoutedEventArgs());
+                    Render();libraryStatus.Text="原生设备记录已移除";
+                });
+                moreActions.Children.Add(favBtn);
+                moreActions.Children.Add(removeBtn);
+                extra.Children.Add(moreActions);
+                string detail=profile.RememberPassword?"已在本机保存登录密码":"密码/令牌仅本次使用";
+                Border card=DirectoryCard(title,endpoint,badge,active||profile.Favorite,detail,connectBtn,editBtn,null,extra);
+                card.Margin=new Thickness(0);
+                item.Content=card;
+                AutomationProperties.SetName(item,profile.Label);
                 PublicHostsList.Items.Add(item);
             }
             var choices=PublicHostsList.Items.Cast<ListBoxItem>().ToArray();

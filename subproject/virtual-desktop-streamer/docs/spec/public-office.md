@@ -4,9 +4,10 @@ Android 端点的启动与每个办公流的格式协商参见[办公增量压�
 
 ```text
 网关接收带办公请求的认证消息
+  gateway.challenge 返回 officeVersion = 1 与 officeExtended = true（向后兼容旧客户端）
   校验控制端证书和原协议授权，强制启用在线撤权
   本机连接 RemoteGamepad 请求挑战，校验相同控制端的插件媒体授权
-  仅在授权的本机插件会话内转接业务，禁止管理调用及其他视频传输启动
+  仅在授权的本机插件会话内转接白名单业务消息（含 window.resize/window.crop 与 display.resolution.status/match/restore），禁止管理调用及其他视频传输启动
   画面识别 VDF1，声音以 48 kHz 双声道 PCM 每 20 毫秒编码 Opus
   音频或办公画面排队前检查本路取消，队列等待仍由该路控制
   取得写锁后检查是否停止，已开始发送只接受会话取消和发送超时

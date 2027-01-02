@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -15,16 +16,33 @@ namespace VirtualDesktopClient;
 internal sealed class TaskbarEntry : Window
 {
     private static readonly Lazy<ImageSource> DefaultIcon = new(MakeDefaultIcon);
+    internal static ImageSource FallbackIcon => DefaultIcon.Value;
     private readonly string id;
+    private string? group;
+    private readonly string prefix;
     private readonly Action<string> selected;
     private readonly Action<string> hidden;
     private bool listening;
+    private bool suppressed;
     private DispatcherOperation? queued;
     private HwndSource? source;
 
-    internal TaskbarEntry(string id, Action<string> selected, Action<string> hidden)
+    /// <summary>将远程计算机名转换为任务栏短前缀「[首字] 」（如 SteamDeck -> [S] 、办公电脑 -> [办] ），未知时兜底 [远程] 。</summary>
+    internal static string FormatPrefix(string? hostName)
+    {
+        string trimmed = (hostName ?? "").Trim();
+        if (trimmed.Length == 0) return "[远程] ";
+        string first = StringInfo.GetNextTextElement(trimmed);
+        if (first.Length == 1 && first[0] is >= 'a' and <= 'z')
+            first = char.ToUpperInvariant(first[0]).ToString();
+        return "[" + first + "] ";
+    }
+
+    internal TaskbarEntry(string id, string? group, Action<string> selected, Action<string> hidden, string titlePrefix = "[远程] ")
     {
         this.id = id;
+        this.group = group;
+        prefix = string.IsNullOrEmpty(titlePrefix) ? "[远程] " : titlePrefix;
         this.selected = selected;
         this.hidden = hidden;
         ShowInTaskbar = true;
@@ -39,7 +57,7 @@ internal sealed class TaskbarEntry : Window
     internal void Update(string title, ImageSource? icon)
     {
         // 前缀始终在标题最前面，即使任务栏把长标题截断也能识别远程来源。
-        string caption = "[远程] " + title;
+        string caption = prefix + title;
         if (Title != caption) Title = caption;
         ImageSource actual = icon ?? DefaultIcon.Value;
         if (Icon != actual) Icon = actual;
@@ -64,8 +82,27 @@ internal sealed class TaskbarEntry : Window
 
     internal void Display()
     {
+        if (suppressed) return;
         Show();
         // 首次显示时产生的消息不是用户切换。必须先完成 Show 才响应任务栏操作。
+        listening = true;
+    }
+
+    internal void SetSuppressed(bool value)
+    {
+        // 单窗口模式下当前主窗口已变身为目标应用标题与图标，临时隐藏对应 [远程] 占位入口实现任务栏去重。
+        if (suppressed == value) return;
+        suppressed = value;
+        if (value)
+        {
+            listening = false;
+            ShowInTaskbar = false;
+            if (IsVisible) Hide();
+            return;
+        }
+        ShowInTaskbar = true;
+        WindowState = WindowState.Minimized;
+        Show();
         listening = true;
     }
 
@@ -79,7 +116,7 @@ internal sealed class TaskbarEntry : Window
     {
         base.OnSourceInitialized(e);
         nint handle = new WindowInteropHelper(this).Handle;
-        TaskbarIdentity.Apply(handle, "Aasc.VirtualDesktop.Remote.W" + id);
+        TaskbarIdentity.Apply(handle, TaskbarIdentity.BuildAppId(id, group));
         source = HwndSource.FromHwnd(handle);
         source?.AddHook(WindowMessage);
     }
@@ -183,6 +220,23 @@ internal static class TaskbarIdentity
         void Commit();
     }
 
+    [ComImport, Guid("56FDF342-FD6D-11D0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarList
+    {
+        void HrInit();
+        void AddTab(nint hwnd);
+        void DeleteTab(nint hwnd);
+        void ActivateTab(nint hwnd);
+        void SetActiveAlt(nint hwnd);
+    }
+
+    private static readonly Guid TaskbarListClsid = new("56FDF344-FD6D-11D0-958A-006097C9A090");
+
+    internal static string BuildAppId(string id, string? group) =>
+        !string.IsNullOrWhiteSpace(group)
+            ? "Aasc.VirtualDesktop.Remote.G" + group
+            : "Aasc.VirtualDesktop.Remote.W" + id;
+
     [DllImport("shell32.dll", ExactSpelling = true, PreserveSig = false)]
     private static extern void SHGetPropertyStoreForWindow(nint handle, in Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
@@ -202,6 +256,7 @@ internal static class TaskbarIdentity
             if (id != null) memory = Marshal.StringToCoTaskMemUni(id);
             Value appId = id == null ? default : new Value { Type = 31, Text = memory };
             properties.SetValue(identity, appId);
+            properties.Commit();
             return true;
         }
         catch (Exception)
@@ -213,6 +268,35 @@ internal static class TaskbarIdentity
         {
             if (memory != 0) Marshal.FreeCoTaskMem(memory);
             if (properties != null && Marshal.IsComObject(properties)) Marshal.ReleaseComObject(properties);
+        }
+    }
+
+    /// <summary>
+    /// 通知 Windows 资源管理器按最新 AppUserModelID 与图标重建任务栏按钮，避免已显示窗口继续停留在旧分组。
+    /// </summary>
+    internal static bool Refresh(nint handle, bool activate)
+    {
+        if (handle == 0) return false;
+        object? com = null;
+        try
+        {
+            Type? type = Type.GetTypeFromCLSID(TaskbarListClsid);
+            if (type == null) return false;
+            com = Activator.CreateInstance(type);
+            if (com is not ITaskbarList taskbar) return false;
+            taskbar.HrInit();
+            taskbar.DeleteTab(handle);
+            taskbar.AddTab(handle);
+            if (activate) taskbar.ActivateTab(handle);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (com != null && Marshal.IsComObject(com)) Marshal.ReleaseComObject(com);
         }
     }
 }

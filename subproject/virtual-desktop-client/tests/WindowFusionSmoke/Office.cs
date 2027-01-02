@@ -176,7 +176,7 @@ internal static partial class FusionSmoke
                     }
                     await current.SendAsync(value);
                 }
-                using var player=new NativePlayback(surface.VideoHandle,id,tier,Confirm,current.SupportsOfficeYuv);
+                using var player=new NativePlayback(surface.VideoHandle,id,tier,Confirm,current.OfficeMode);
                 player.Failed = e=>Interlocked.CompareExchange(ref failed,e,null);
                 current.ExtraBinary=(kind,payload)=>{
                     if(kind!=OfficeWire.Kind)return Task.CompletedTask;
@@ -195,7 +195,9 @@ internal static partial class FusionSmoke
                     await Until(()=>player.DecodedCount>0||failed!=null,"首屏 "+tier,15000);
                     if(failed!=null)throw failed;
                     long first=clock.ElapsedMilliseconds;
-                    if (current.SupportsOfficeYuv)
+                    if (current.SupportsOfficeRfx)
+                        Check(player.OfficeSampling == (tier == "lossless" ? "Clear+RFX 无损" : "Clear+RFX"), "按连接协商实际解码 " + tier);
+                    else if (current.SupportsOfficeYuv)
                         Check(player.OfficeSampling == OfficeYuv.Sampling(OfficeYuv.ForTier(tier)), "按连接协商实际解码 " + tier);
                     await Until(()=>Volatile.Read(ref accepted)>=2,"按请求重建 "+tier,10000);
                     Check(blocked==1 && resets==2,"确认背压和全屏覆盖 "+tier);

@@ -117,9 +117,13 @@ public partial class NativeVideoWindow
         if(!OfficeConnectionActive&&!AutoOfficeOnly&&requestedTransport!="office")return;
         bool missing=session is Sessions.PluginRemoteSession current && current.Capabilities.ValueKind==JsonValueKind.Object &&
             !ClientUi.Capability(current.Capabilities,"office");
-        bool legacy = session is Sessions.PluginRemoteSession { Capabilities.ValueKind:JsonValueKind.Object } connected &&
-            !connected.SupportsOfficeYuv;
-        string format = legacy ? "兼容格式" : OfficeYuv.Sampling(OfficeYuv.ForTier(requestedOfficeTier));
+        var connected = session as Sessions.PluginRemoteSession;
+        bool hasCaps = connected != null && connected.Capabilities.ValueKind == JsonValueKind.Object;
+        string format = hasCaps && connected!.SupportsOfficeRfx
+            ? (requestedOfficeTier == "lossless" ? "Clear+RFX 无损" : "Clear+RFX")
+            : hasCaps && !connected!.SupportsOfficeYuv
+                ? "兼容格式"
+                : OfficeYuv.Sampling(OfficeYuv.ForTier(requestedOfficeTier));
         OfficeHint.Text = missing ? "当前连接不支持办公模式。请更新宿主插件，并检查桌面会话和权限。" :
             format + " · " + (requestedOfficeTier switch {
                 "balanced" => "适合文档和表格，保留每行的色彩细节，滚动停止后补清。",

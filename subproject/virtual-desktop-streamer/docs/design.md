@@ -1,5 +1,8 @@
 # 设计索引
 
+- [VNC、RDP 和 scrcpy 指定目标网关](design/native-targets.md)
+
+- [Wintab 远程数位板转发（已实现，Windows 实体板待联验）](design/wintab-pen.md)
 - [办公色度与兼容协商](design/office-yuv.md)
 - [已授权会话的本地地址提示](design/lan-device-hint.md)
 

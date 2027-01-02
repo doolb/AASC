@@ -1,10 +1,12 @@
 # WPF 办公传输伪代码
 
-画面格式按流协商。新格式见[办公色度伪代码](office-yuv.md)。
+画面格式按流协商。最新混合编码见[办公 ClearCodec + RemoteFX 伪代码](office-clear-rfx.md)，色度分档见[办公色度伪代码](office-yuv.md)。
 
 ```text
 on office.start:
-    if negotiated(YuvExtensions):
+    if negotiated(ClearRfxExtensions):
+        process in ClearCodec + RemoteFX hybrid mode
+    else if negotiated(YuvExtensions):
         process in selected sampling mode
     else:
         run compatible VDF1 path below

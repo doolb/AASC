@@ -74,3 +74,18 @@ XCB 监听窗口销毁事件并在激活前重核身份，失效 XID 和过期�
 [实现伪代码](../spec/unified-host.md) · [执行任务](../task/20261229_1650_办公与X11窗口融合.md)
 
 Linux x64 发布包独立于原版 Windows 安装和 WPF 更新。包内提供基于 .NET 10 运行时的 LinuxUnifiedHost、配套 BrowserMedia 和 OfficeTransport，使用单独的私有插件目录。首次启动不会配置公网身份或主动开放插件。由使用者选择回环或受信的本机局域网地址。
+
+## Linux 统一宿主全量对齐（2026-12-31）
+
+将底层平台实现（原位于 `virtual-desktop-server` 的 15 个 `Platform/` 源文件）迁入 `tools/UnifiedHost.Platform/Platform/`，由 `LinuxUnifiedHost` 作为 Linux 唯一主力宿主，同时承载原协议（UDP 38850 / TCP 38810–38840）、内嵌 `RemoteGamepadPlugin`（TCP 38960）及配套 `BrowserMedia` 公网网关：
+
+1. **RemoteApp 单窗口融合**：`LinuxUnifiedHost` 的 `XcbDesktop` 接入 `ISingleAppWindows` 与 `IMoveAwareAppWindows`，支持 `windowSingle`、`windowMove`、`hostName`、稳定任务栏顺序（`/proc/<pid>/stat`）、`active` 前台标记、匿名进程分组 `group`、`noMaximize` 激活、远程 `window.resize`、办公聚焦裁剪及实时几何/标题/拖动/光标事件推送。
+2. **X11 虚拟分辨率匹配（`display.resolution.*`）**：`RemoteGamepadPlugin` 支持注入平台 `IDisplayResolutionBackend`，Linux 下注入 `X11DisplayResolutionBackend`（策略 A：原生精确模式 → XRandR 动态 CVT 临时模式 → 最接近模式，断线自动恢复）。
+3. **自动发现 `:0`/`:1` 与客户端动态切换 `DISPLAY`**：启动时经 `X11Connection.EnsureActiveDisplay` 自动发现当前用户有权访问的全部本机 X11 会话（支持 SDDM `/tmp/xauth_*` 与 `~/.Xauthority`，隔离测试下严格限定在隔离 Xvnc）；`session.ready` 与 `desktop.displays` 下发 `x11Display`/`x11Displays`，客户端可通过 `config.set`（`scope: "desktop.x11Display"`）动态切换会话，同步更新原协议与插件采集/窗口/分辨率后端。
+4. **一键公网入网（`--join`）**：支持 `npm run start:linux -- --join [--relay ...] [--pin ca] [--name ...]`，在私有插件目录自动准备 `plugin-token.txt`、自动定位同目录 `BrowserMedia` 并通过 `BrowserMedia --join` 完成公网扫码入网。
+5. **归并清理**：确认全局无其他引用后，移除已完全被替代的 `subproject/virtual-desktop-server`。
+
+## 远程 Wintab 数位板支持（已实现）
+
+- **Linux 统一宿主（`LinuxUnifiedHost`）**：经 `UnifiedHost.Platform/Platform/LinuxPenDevice.cs` 按需在 `/dev/uinput` 创建虚拟数位板 `AASC Virtual Wintab Pen`（`INPUT_PROP_DIRECT` + `UI_ABS_SETUP`），按当前采集显示器与 X11 根屏幕尺寸精确映射绝对坐标，支持 8192 级压感、双轴倾角、悬停距离、双侧键与笔尖/橡皮擦严格互斥切换，供 Linux 原生绘图软件与 Wine `wintab32.dll` 使用。
+- **Windows 统一宿主（`WindowsUnifiedHost`）**：通过 `IHostPenBackend` 接入共享 `WindowsPenOutput`，与原版插件宿主共用会话级共享内存 ABI 与原生虚拟 `wintab32.dll`（x64/x86）。详见 [wintab-pen.md](../../../virtual-desktop-streamer/docs/design/wintab-pen.md)。

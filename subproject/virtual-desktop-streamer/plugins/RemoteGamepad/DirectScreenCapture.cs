@@ -49,9 +49,18 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             ["bitblt"] = "gdi"
         };
 
-        private readonly DesktopFrameCache dxgi = new DesktopFrameCache(ReadDisplayTopology, () => new DxgiSession());
+        private readonly Func<int>? selectMonitorIndex;
+        private readonly DesktopFrameCache dxgi;
         private readonly object captureGate = new object();
         private bool disposed;
+
+        public DirectScreenCapture() : this(null) { }
+
+        internal DirectScreenCapture(Func<int>? selectMonitorIndex)
+        {
+            this.selectMonitorIndex = selectMonitorIndex;
+            dxgi = new DesktopFrameCache(ReadDisplayTopology, () => new DxgiSession(ResolveTargetMonitorHandle()));
+        }
 
         public void Dispose()
         {
@@ -140,7 +149,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             throw new InvalidOperationException("直接抓屏失败：" + (lastError?.Message ?? "无可用采集方式"), lastError);
         }
 
-        private static CapturedFrame CaptureGdi(int quality) =>
+        private CapturedFrame CaptureGdi(int quality) =>
             ReadGdi((dc, bitmap, width, height) => EncodeGdiPlusBitmap(quality, width, height, "gdi", () =>
             {
                 CheckGdiPlus(GdipCreateBitmapFromHBITMAP(bitmap, IntPtr.Zero, out IntPtr image), "转换位图");
@@ -148,13 +157,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
             }));
 
         // 截图与办公模式共用同一次 BitBlt 和资源释放逻辑。像素读取前须把位图从 DC 中选出。
-        private static T ReadGdi<T>(Func<IntPtr,IntPtr,int,int,T> read)
+        private T ReadGdi<T>(Func<IntPtr,IntPtr,int,int,T> read)
         {
             string inputDesktop = InputDesktop.ReadName();
             InputDesktop.EnsureThreadOnInputDesktop(inputDesktop);
-            int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+            MonitorDescriptor monitor = ResolveMonitor(SelectedMonitorIndex());
+            int left = monitor.Left, top = monitor.Top, width = monitor.Width, height = monitor.Height;
             if (width <= 0 || height <= 0 || (long)width * height > MaxPixels)
-                throw new InvalidOperationException("主显示器尺寸无效");
+                throw new InvalidOperationException("目标显示器尺寸无效");
             IntPtr screen = IntPtr.Zero, memory = IntPtr.Zero, bitmap = IntPtr.Zero, previous = IntPtr.Zero;
             try
             {
@@ -166,7 +176,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 if (bitmap == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
                 previous = SelectObject(memory, bitmap);
                 if (previous == IntPtr.Zero || previous == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
-                if (!BitBlt(memory, 0, 0, width, height, screen, 0, 0, SourceCopy))
+                if (!BitBlt(memory, 0, 0, width, height, screen, left, top, SourceCopy))
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 if (SelectObject(memory, previous) != bitmap) throw new Win32Exception(Marshal.GetLastWin32Error());
                 previous = IntPtr.Zero;

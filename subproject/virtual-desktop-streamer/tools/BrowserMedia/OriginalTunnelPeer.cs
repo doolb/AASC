@@ -41,6 +41,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
     // 只有独立宿主能注入已鉴权的处理器。原版 BrowserMedia 的构造及命令行路径保持不变。
     internal Func<RTCDataChannel,CancellationToken,Task>? Desktop {get;init;}
     internal bool DesktopForward {get;init;}
+    internal Func<RTCPeerConnection,CancellationToken,Task>? NativeChannels {get;init;}
     internal Action<RTCPeerConnection>? DesktopTracks {get;init;}
 
     internal OriginalTunnelPeer(IPAddress bind,int port,string stun,Action<string,object?,string?> reply,CancellationTokenSource stop,RTCIceServer? turn=null,int pluginPort=0,bool enableForward=false,bool forwardOnly=false,Func<IPAddress,int,bool,IPAddress?>? restrictTarget=null)
@@ -90,6 +91,10 @@ internal sealed class OriginalTunnelPeer : IDisposable
                         var channel=await peer.createDataChannel(label,new RTCDataChannelInit{ordered=true});
                         RegisterChannel(channel);
                     }
+                    if(NativeChannels!=null) {
+                        if(!forwardOnly || Desktop!=null)throw new InvalidOperationException("native_mode_conflict");
+                        await NativeChannels(peer,stop.Token);
+                    }
                     if(Desktop!=null) {
                         if(!forwardOnly)throw new InvalidOperationException("desktop_mode_conflict");
                         // 独立宿主可在同一条已校验的 ICE 连接上挂载单向实时媒体，不重复申请 TURN。
@@ -103,7 +108,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
                         RegisterPluginChannel(pluginChannel);
                     }
                     // 协商启用端口转发时，附加可靠有序 ForwardTcp 与不可靠无序 ForwardUdp（避免队头阻塞）。
-                    if(enableForward && (Desktop==null || DesktopForward)) {
+                    if(NativeChannels==null && enableForward && (Desktop==null || DesktopForward)) {
                         forwardHost=new ForwardTunnelHost(stop.Token,restrictTarget);
                         var fwdTcp=await peer.createDataChannel("ForwardTcp",new RTCDataChannelInit{ordered=true});
                         forwardHost.AttachTcp(fwdTcp);
@@ -461,7 +466,7 @@ internal sealed class OriginalTunnelPeer : IDisposable
     }
 
     /// <summary>将原协议 38840 TCP 字节流（[Int32 len][48kHz 双声道 16-bit PCM]）实时压缩为 10 ms / 64 kbps Opus 帧与静音合并帧。</summary>
-    private sealed class AudioOpusStreamEncoder : IDisposable
+    internal sealed class AudioOpusStreamEncoder : IDisposable
     {
         private const int FrameBytes=1920, FrameSamples=480, MaxSilenceBatch=5;
         private readonly IOpusEncoder encoder;

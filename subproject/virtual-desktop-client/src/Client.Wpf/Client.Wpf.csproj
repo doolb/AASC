@@ -6,6 +6,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="WindowFusionSmoke" />
@@ -24,6 +25,7 @@
     <Compile Include="../Shared/StreamRead.cs" Link="StreamRead.cs" />
     <Compile Include="../Shared/ShortcutEditor.cs" Link="ShortcutEditor.cs" />
     <Compile Include="../Shared/TabletInput.cs" Link="TabletInput.cs" />
+    <Compile Include="../Shared/PenWire.cs" Link="PenWire.cs" />
     <Compile Include="../Shared/SessionSecurityClient.cs" Link="SessionSecurityClient.cs" />
     <Compile Include="../Shared/SessionDisplayClient.cs" Link="SessionDisplayClient.cs" />
     <Compile Include="../Shared/AnnotationSession.cs" Link="AnnotationSession.cs" />
@@ -32,12 +34,19 @@
     <Compile Include="../Shared/MediaRelayInfo.cs" Link="MediaRelayInfo.cs" />
     <Compile Include="../Shared/ClipboardImageTransfer.cs" Link="ClipboardImageTransfer.cs" />
     <Compile Include="../Shared/PluginSessionClient.cs" Link="PluginSessionClient.cs" />
+    <Compile Include="../Shared/AndroidHostProtocol.cs" Link="AndroidHostProtocol.cs" />
     <Compile Include="../Shared/ClientNavigation.cs" Link="ClientNavigation.cs" />
     <Compile Include="../Shared/RelayDirectoryClient.cs" Link="RelayDirectoryClient.cs" />
     <Compile Include="../Shared/RelayAccountStore.cs" Link="RelayAccountStore.cs" />
     <Compile Include="../Shared/TotpUtility.cs" Link="TotpUtility.cs" />
     <Compile Include="../Shared/RelayTurnClient.cs" Link="RelayTurnClient.cs" />
     <Compile Include="../Shared/MediaSourceAddress.cs" Link="MediaSourceAddress.cs" />
+    <Compile Include="../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpySession.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyInput.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyKeyboard.cs;../../../virtual-desktop-streamer/tools/BrowserMedia/ScrcpyDisplays.cs" Link="PhoneGateway/%(Filename)%(Extension)" />
+    <Compile Include="../../android/PhoneGateway/PhoneGatewayHost.cs;../../android/PhoneGateway/PhoneAgentWire.cs" Link="PhoneGateway/%(Filename)%(Extension)" />
+    <None Include="../../artifacts/phone-gateway/licenses/scrcpy-LICENSE.txt" Link="licenses/scrcpy-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="../Shared/Native/*.cs" Link="Native/%(Filename)%(Extension)" />
+    <Content Include="../../artifacts/native-rdp/vd_rdp.dll" Condition="Exists('../../artifacts/native-rdp/vd_rdp.dll')" Link="vd_rdp.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../artifacts/native-rdp/NativeRdp-LICENSES.txt" Condition="Exists('../../artifacts/native-rdp/vd_rdp.dll')" Link="licenses/NativeRdp-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../Shared/OriginalTunnelClient.cs" Link="OriginalTunnelClient.cs" />
     <Compile Include="../Shared/PortForwardStore.cs" Link="PortForwardStore.cs" />
     <Compile Include="../Shared/PortForwardManager.cs" Link="PortForwardManager.cs" />
@@ -45,10 +54,14 @@
     <Compile Include="../Shared/ForwardOnlyConnection.cs" Link="ForwardOnlyConnection.cs" />
     <Compile Include="../Shared/RelayWebSocketStream.cs" Link="RelayWebSocketStream.cs" />
     <Compile Include="../Shared/OfficePeer.cs" Link="OfficePeer.cs" />
+    <Compile Include="../Shared/ITunnelChannel.cs" Link="ITunnelChannel.cs" />
     <Compile Include="../Shared/PublicOfficeConnection.cs" Link="PublicOfficeConnection.cs" />
     <Compile Include="../Shared/OfficeClientSocket.cs" Link="OfficeClientSocket.cs" />
     <Compile Include="../Shared/OfficeWire.cs" Link="OfficeWire.cs" />
     <Compile Include="../Shared/OfficeYuv.cs" Link="OfficeYuv.cs" />
+    <Compile Include="../Shared/OfficeClearCodec.cs" Link="OfficeClearCodec.cs" />
+    <Compile Include="../Shared/OfficeRemoteFx.cs" Link="OfficeRemoteFx.cs" />
+    <Compile Include="../Shared/SingleWindowGeometry.cs" Link="SingleWindowGeometry.cs" />
     <Compile Include="../Shared/VideoTransport.cs" Link="VideoTransport.cs" />
     <Compile Include="../Shared/VideoOptions.cs" Link="VideoOptions.cs" />
     <Compile Include="../Shared/ClientUi.cs" Link="ClientUi.cs" />
@@ -64,6 +77,8 @@
     <Compile Include="../Client.Core/LocalPeer.cs" Link="LocalPeer.cs" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.0" />
     <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <None Include="$(NuGetPackageRoot)bouncycastle.cryptography/2.7.0/LICENSE.md" Link="licenses/BouncyCastle-LICENSE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Concentus" Version="2.2.3" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.8.3" />
@@ -77,4 +92,5 @@
     <None Include="../../tools/LsfgNative/MIT-lsfg-vk.txt" Link="licenses/lsfg-vk-MIT.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../../../virtual-desktop-streamer/tools/OfficeTransport/OfficeTransport.targets" />
+  <Import Project="../Shared/AdbScreen.targets" />
 </Project>

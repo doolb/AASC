@@ -1,12 +1,15 @@
 ﻿# 只做输入校验和安装决策。此文件不创建目录，不启停任何进程，供预检和离线自测共用。
 . (Join-Path $PSScriptRoot 'host-endpoint.ps1')
 $script:StreamerFactoryHash = '5add9376b645184500b22336d526230156ef0d7385321b650d36798e5072c080'
+$script:StreamerPatchInputHash = '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51'
 $script:StreamerSetupHash = '1f979dd7eee4ca7112057e511d804eecc5e9ae6e51876e72ddec881de424d1c3'
-$script:StreamerBootstrapHash = 'ec7b72833188e7de09e4e5ba52f2adb427861ccd23ab0d0c65e1c7f710e0b608'
-# 两种已部署的旧媒体引导只允许作为升级来源，不作为新包目标，也不能当作原件二次打补丁。
+$script:StreamerBootstrapHash = '095f989c253e3ff948b0c16c41a07535bcd29bcea5c372309bc1fe6d3ee7492c'
+# 已部署的旧引导与未加插件的 8412fb16… 只允许作为升级来源，不作为新包目标，也不能当作原件二次打补丁。
 $script:StreamerPreviousHashes = @(
     'd00043669e6c5cd2302bed56fde31bf90ac4453e334e67bdd59674529820baf3',
-    '8504486e3f03017151947914681d6e947affd489230477869c436fb9518ab938'
+    '8504486e3f03017151947914681d6e947affd489230477869c436fb9518ab938',
+    'ec7b72833188e7de09e4e5ba52f2adb427861ccd23ab0d0c65e1c7f710e0b608',
+    '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51'
 )
 
 function Get-StreamerSetupArguments([string]$InstallDirectory, [string]$LogPath) {
@@ -112,7 +115,7 @@ function Test-StreamerPackage([string]$Source) {
     if ($index.schema -ne 1 -or $index.version -notmatch '^[a-f0-9]{12}$') { throw '不支持的安装清单。' }
     Assert-StreamerFile (Join-Path $Source 'VirtualDesktop.Streamer.Setup.exe') $script:StreamerSetupHash
     $patch = [IO.File]::ReadAllText((Join-Path $Source 'patch-manifest.json')) | ConvertFrom-Json
-    if ($patch.patchVersion -ne 3 -or -not $patch.mediaHooks -or $patch.inputSha256 -ne $script:StreamerFactoryHash -or
+    if ($patch.patchVersion -ne 3 -or -not $patch.mediaHooks -or $patch.inputSha256 -ne $script:StreamerPatchInputHash -or
         $patch.outputSha256 -ne $script:StreamerBootstrapHash) {
         throw '插件引导与原版安装程序不匹配。'
     }

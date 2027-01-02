@@ -66,8 +66,33 @@ internal sealed class DirectRemoteSession : RemoteSession
     private readonly object gate=new();
     private InputBridge? input;
     private (int X,int Y,int W,int H)? inputBounds;
-    private object? video,messaging;
+    private object? video,messaging,streamerSettings;
     private Assembly? net;
+    public bool CanSwitchMonitor
+    {
+        get
+        {
+            object? s=Volatile.Read(ref streamerSettings);
+            if(s==null||Volatile.Read(ref disposed)!=0)return false;
+            try{return s.GetType().GetProperty("CanSwitchMonitor")?.GetValue(s) is true;}
+            catch(Exception){return false;}
+        }
+    }
+    /// <summary>向原协议控制通道发送 MessageType.SwitchMonitor（兼容 Windows 多屏与 Linux 多屏/多 DISPLAY 轮切）。</summary>
+    public bool SwitchMonitor()
+    {
+        if(net==null||messaging==null||Volatile.Read(ref disposed)!=0)return false;
+        try
+        {
+            var type=net.GetType("VirtualDesktop.Net.MessageType")!;
+            var message=net.GetType("VirtualDesktop.Net.NetMessage")!;
+            var packet=message.GetMethod("CreateOutgoing",new[]{type})!.Invoke(null,new[]{Enum.Parse(type,"SwitchMonitor")})!;
+            message.GetMethod("SendTo")!.Invoke(packet,new[]{messaging});
+            RequestKeyframe("switch-monitor");
+            return true;
+        }
+        catch(Exception){return false;}
+    }
     private Task? monitor,connection,measureTask;
     private int disposed,width,height;
     private long bytes,framePackets,slicePackets,idrPackets,audioPackets;
@@ -175,6 +200,13 @@ internal sealed class DirectRemoteSession : RemoteSession
             return property.GetValue(null) ?? throw new InvalidDataException("原协议设置初始化为空："+name);
         }
         var user=Settings("SharedUserSettings");var mobile=Settings("SharedMobileSettings");var streamer=Settings("SharedStreamerSettings");
+        streamerSettings=streamer;
+        try
+        {
+            if(streamer.GetType().GetEvent("CanSwitchMonitorChanged")!=null)
+                Listen(streamer,"CanSwitchMonitorChanged",_=>Message?.Invoke(JsonSerializer.SerializeToElement(new{type="direct.monitor.state",canSwitchMonitor=CanSwitchMonitor})));
+        }
+        catch(Exception){}
         foreach(var pair in new[]{(user,"InitializeAsServer"),(mobile,"InitializeAsServer"),(streamer,"InitializeAsClient")})pair.Item1.GetType().GetMethod(pair.Item2)!.Invoke(pair.Item1,new[]{messaging});
         var hmd=mobile.GetType().GetProperty("HmdType")!;hmd.SetValue(mobile,Enum.Parse(hmd.PropertyType,"OculusQuest2"));
         mobile.GetType().GetProperty("UseAnnexB")!.SetValue(mobile,true);

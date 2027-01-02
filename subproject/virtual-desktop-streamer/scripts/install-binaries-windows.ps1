@@ -75,10 +75,10 @@ if ($IncludeExe) {
     $mediaHash = (Get-FileHash -LiteralPath $mediaExe -Algorithm SHA256).Hash.ToLowerInvariant()
     $allowedInput = '8412fb169f6fb2737e25a54838072dc024421232440b674bd4d130f3f5ed4a51'
     if ($SetupState) {
-        # 现机旧版由预检摘要和升级名单约束。新引导始终从原厂文件生成，清单输入与现机文件分开核对。
+        # 现机旧版由预检摘要和升级名单约束。新引导始终从已审计的 8412fb16… 生成，清单输入与现机文件分开核对。
         $action = Get-StreamerInstallAction $expectedExeHash $mediaHash $true
         if ($action -notin @('add-plugin', 'upgrade')) { throw '当前版本不应替换宿主 EXE。' }
-        $allowedInput = $StreamerFactoryHash
+        $allowedInput = $StreamerPatchInputHash
     }
     if ($manifest.patchVersion -ne 3 -or -not $manifest.mediaHooks -or
         $manifest.inputSha256 -ne $allowedInput -or

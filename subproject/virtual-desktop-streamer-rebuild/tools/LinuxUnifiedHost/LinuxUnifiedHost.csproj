@@ -4,11 +4,33 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- 禁用 .NET 便携线程池空闲前默认 70 次 sched_yield 自旋，显著降低低核数 Linux 宿主的内核态切换开销。 -->
+    <RuntimeHostConfigurationOption Include="System.Threading.ThreadPool.UnfairSemaphoreSpinLimit" Value="0" />
     <ProjectReference Include="../../src/VirtualDesktop.Protocol.Core/VirtualDesktop.Protocol.Core.csproj" />
     <ProjectReference Include="../UnifiedHost.Platform/UnifiedHost.Platform.csproj" />
     <ProjectReference Include="../../../virtual-desktop-streamer/src/Plugin.Host/Plugin.Host.csproj" />
     <InternalsVisibleTo Include="UnifiedHostTests" />
   </ItemGroup>
+  <!-- Linux 上自动编译零拷贝 DRI3+VAAPI 辅助采集器到构建与发布目录；缺少 gcc/开发头文件时忽略并由运行期自动回退 FFmpeg。 -->
+  <Target Name="BuildVaapiCapture" AfterTargets="Build" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PropertyGroup>
+      <_VaapiSrc>$(MSBuildProjectDirectory)/../LinuxVaapiCapture/vd-vaapi-capture.c</_VaapiSrc>
+      <_VaapiOut>$(TargetDir)vd-vaapi-capture</_VaapiOut>
+    </PropertyGroup>
+    <Exec Command="gcc -O2 -Wall -Wextra &quot;$(_VaapiSrc)&quot; -o &quot;$(_VaapiOut).tmp&quot; -lxcb -lxcb-dri3 -lxcb-damage -lxcb-xfixes -lxcb-render -lva -lva-drm -lavcodec -lavutil &amp;&amp; mv -f &quot;$(_VaapiOut).tmp&quot; &quot;$(_VaapiOut)&quot;"
+          Condition="Exists('$(_VaapiSrc)')"
+          ContinueOnError="true" />
+  </Target>
+  <Target Name="PublishVaapiCapture" AfterTargets="Publish" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PropertyGroup>
+      <_VaapiSrc>$(MSBuildProjectDirectory)/../LinuxVaapiCapture/vd-vaapi-capture.c</_VaapiSrc>
+      <_VaapiPub>$(PublishDir)vd-vaapi-capture</_VaapiPub>
+    </PropertyGroup>
+    <Exec Command="gcc -O2 -Wall -Wextra &quot;$(_VaapiSrc)&quot; -o &quot;$(_VaapiPub).tmp&quot; -lxcb -lxcb-dri3 -lxcb-damage -lxcb-xfixes -lxcb-render -lva -lva-drm -lavcodec -lavutil &amp;&amp; mv -f &quot;$(_VaapiPub).tmp&quot; &quot;$(_VaapiPub)&quot;"
+          Condition="Exists('$(_VaapiSrc)')"
+          ContinueOnError="true" />
+  </Target>
 </Project>

@@ -94,6 +94,43 @@ internal static class EncoderConfigurationChecks
         original.Resize(1920, 1080);
         sync.Copy(original, proxy);
         check(changes == 4 && proxy.Size == original.DriverSize, "原厂触发的尺寸事件仍然有效并可回写");
+
+        // 验证 VendorMetadataResolver 拒绝未知程序集并通过 RebuildMetadataV1 桥完成编码器配置绑定
+        check(VendorMetadataResolver.TryCreate(typeof(EncoderConfigurationChecks).Assembly) == null,
+            "VendorMetadataResolver 拒绝非 VirtualDesktop.Streamer 程序集");
+        var resolver = VendorMetadataResolver.CreateFromBridge(type.Assembly, typeof(FakeRebuildBridge));
+        check(resolver.IsRebuiltHost && resolver.ResolveType(0x02003E12) == type,
+            "VendorMetadataResolver 桥接解析重编译宿主基类类型");
+        check(resolver.GetTypeByOriginalName("\u008c.\u0001") == typeof(HardwareEncoder),
+            "VendorMetadataResolver 桥接解析原版混淆类型名");
+        check(resolver.ResolveMethodName(type, "\u0001") == "OnCodec",
+            "VendorMetadataResolver 桥接解析原版混淆方法名");
+        var bridgedConfig = NativeEncoderConfiguration.Bind(resolver);
+        int bridgedPending = 0;
+        var bridgedOrig = new HardwareEncoder();
+        bridgedConfig.Synchronize(proxy, bridgedOrig, ref bridgedPending);
+        check(bridgedPending == 0 && bridgedOrig.DriverSize == (1920, 1080) && bridgedOrig.Calls.All(n => n == 1),
+            "NativeEncoderConfiguration.Bind 支持重编译宿主桥接解析并完成配置同步");
+    }
+
+    private static class FakeRebuildBridge
+    {
+        private static readonly string[] Names = ["Codec", "Size", "Rate", "Target", "Peak", "Minimum", "Enabled"];
+        public static Type ResolveTypeByToken(int token) => token == 0x02003E12 ? typeof(EncoderBase) : throw new KeyNotFoundException();
+        public static FieldInfo ResolveFieldByToken(int token)
+        {
+            if (token >= 0x04014D90 && token < 0x04014D97) return typeof(EncoderBase).GetField(Names[token - 0x04014D90])!;
+            if (token == 0x04014D97) return typeof(EncoderBase).GetField("Changed")!;
+            if (token == 0x04014D98) return typeof(EncoderBase).GetField("Resized")!;
+            throw new KeyNotFoundException();
+        }
+        public static MethodInfo ResolveMethodByToken(int token)
+        {
+            if (token >= 0x06021544 && token < 0x0602154B) return typeof(EncoderBase).GetMethod("On" + Names[token - 0x06021544])!;
+            throw new KeyNotFoundException();
+        }
+        public static Type ResolveTypeByOriginalName(string name) => name == "\u008c.\u0001" ? typeof(HardwareEncoder) : throw new KeyNotFoundException();
+        public static string ResolveMethodName(Type owner, string name) => owner == typeof(EncoderBase) && name == "\u0001" ? "OnCodec" : name;
     }
 
     internal static void CheckGeneratedProxy(ModuleDefinition module, Action<bool, string> check)

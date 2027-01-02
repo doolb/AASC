@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using Aasc.Streamer.Plugin.RemoteGamepad;
+using VirtualDesktopClient.Shared;
 
 internal static class WindowCatalogChecks
 {
@@ -60,7 +61,7 @@ internal static class WindowCatalogChecks
             !Grant("media","input","settings").HasTaskbarAutoHide &&
             Grant("media","input","apps","settings").HasTaskbarAutoHide && RemoteAccess.Account.HasTaskbarAutoHide,
             "任务栏需要完整窗口授权和设置权限，保留原有账号能力");
-        foreach(string type in new[]{"window.list","window.activate","window.release"})
+        foreach(string type in new[]{"window.list","window.activate","window.release","window.resize","window.crop"})
         {
             request.Type=type;
             check(!Grant("media","input").Allows(request)&&!Grant("apps","input").Allows(request)&&
@@ -217,5 +218,205 @@ internal static partial class MediaChecks
         check((await Receive(socket,ct)).GetProperty("type").GetString()=="session.pong","窗口动作后保持原有会话");
         foreach(ClientWebSocket peer in new[]{legacy,other,socket})
             await peer.CloseAsync(WebSocketCloseStatus.NormalClosure,"",ct);
+
+        await RunSingleWindowChecksAsync(check);
+    }
+
+    private sealed class SinglePlatform : IMoveAwareAppWindows
+    {
+        internal List<DesktopWindow> Values = [
+            new(new IntPtr(10), 7, 1, "Note", "记事本"),
+            new(new IntPtr(12), 7, 1, "Note", "记事本 - 文档2"),
+            new(new IntPtr(11), 8, 2, "Calc", "计算器")
+        ];
+        internal Dictionary<IntPtr, RemoteWindowBounds> Rects = new()
+        {
+            [new IntPtr(10)] = new RemoteWindowBounds { X = 100, Y = 80, Width = 640, Height = 480, MainX = 100, MainY = 80, MainWidth = 640, MainHeight = 480, DesktopWidth = 1920, DesktopHeight = 1080 },
+            [new IntPtr(12)] = new RemoteWindowBounds { X = 140, Y = 110, Width = 640, Height = 480, MainX = 140, MainY = 110, MainWidth = 640, MainHeight = 480, DesktopWidth = 1920, DesktopHeight = 1080 },
+            [new IntPtr(11)] = new RemoteWindowBounds { X = 820, Y = 120, Width = 320, Height = 420, MainX = 820, MainY = 120, MainWidth = 320, MainHeight = 420, DesktopWidth = 1920, DesktopHeight = 1080 }
+        };
+        internal bool LastNoMaximize;
+        internal IntPtr WatchedHandle;
+        internal int WatchDisposeCount;
+        private Action? watchedCallback;
+        private Action<RemoteWindowBounds, string>? updatedCallback;
+        private Action<int>? cursorCallback;
+        public IReadOnlyList<DesktopWindow> List() => Values;
+        public string? Icon(DesktopWindow window) => null;
+        public Task<bool> ActivateAsync(DesktopWindow window, Func<bool> current, CancellationToken token) =>
+            Task.FromResult(true);
+        public RemoteWindowBounds? Bounds(DesktopWindow window) =>
+            Rects.TryGetValue(window.Handle, out var rect) ? rect : null;
+        public Task<(bool Maximized, RemoteWindowBounds? Bounds)> ActivateWindowAsync(
+            DesktopWindow window, bool noMaximize, Func<bool> current, CancellationToken token)
+        {
+            if (!current()) throw new WindowFailure("access_denied");
+            if (!Values.Any(window.SameWindow)) throw new WindowFailure("window_gone");
+            LastNoMaximize = noMaximize;
+            return Task.FromResult((!noMaximize, Bounds(window)));
+        }
+        public Task<RemoteWindowBounds> ResizeAsync(
+            DesktopWindow window, int width, int height, Func<bool> current, CancellationToken token)
+        {
+            if (!current()) throw new WindowFailure("access_denied");
+            if (!Values.Any(window.SameWindow)) throw new WindowFailure("window_gone");
+            SingleWindowGeometry.ClampResize(width, height, 1920, 1080, out int cw, out int ch);
+            var existing = Bounds(window) ?? new RemoteWindowBounds { X = 100, Y = 80, DesktopWidth = 1920, DesktopHeight = 1080 };
+            var updated = new RemoteWindowBounds { X = existing.X, Y = existing.Y, Width = cw, Height = ch, MainX = existing.X, MainY = existing.Y, MainWidth = cw, MainHeight = ch, DesktopWidth = 1920, DesktopHeight = 1080 };
+            Rects[window.Handle] = updated;
+            return Task.FromResult(updated);
+        }
+        public IDisposable WatchFocusedWindow(DesktopWindow window, Action onMoveStart,
+            Action<RemoteWindowBounds, string>? onUpdated, Action<int>? onCursorChanged)
+        {
+            WatchedHandle = window.Handle;
+            watchedCallback = onMoveStart;
+            updatedCallback = onUpdated;
+            cursorCallback = onCursorChanged;
+            return new WatchToken(this, window.Handle);
+        }
+        internal void TriggerMoveStart() => watchedCallback?.Invoke();
+        internal void TriggerUpdated(RemoteWindowBounds bounds, string title) => updatedCallback?.Invoke(bounds, title);
+        internal void TriggerCursor(int cursorId) => cursorCallback?.Invoke(cursorId);
+        private sealed class WatchToken(SinglePlatform owner, IntPtr handle) : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                owner.WatchDisposeCount++;
+                if (owner.WatchedHandle == handle)
+                {
+                    owner.WatchedHandle = IntPtr.Zero;
+                    owner.watchedCallback = null;
+                    owner.updatedCallback = null;
+                    owner.cursorCallback = null;
+                }
+            }
+        }
+    }
+
+    private static async Task RunSingleWindowChecksAsync(Action<bool, string> check)
+    {
+        long clock = 1000;
+        var platform = new SinglePlatform();
+        List<string> moveEvents = new();
+        List<(string Id, RemoteWindowBounds Bounds, string Title)> updateEvents = new();
+        List<(string Id, int Cursor)> cursorEvents = new();
+        var catalog = new WindowCatalog(platform, () => true, () => clock,
+            onMoveStart: id => moveEvents.Add(id),
+            onWindowUpdated: (id, b, t) => updateEvents.Add((id, b, t)),
+            onCursorChanged: (id, c) => cursorEvents.Add((id, c)));
+        check(catalog.CanSingleWindow && catalog.CanWindowMove, "IMoveAwareAppWindows 宿主同时声明单窗口与标题栏拖动监听能力");
+
+        RemoteReply listed = await catalog.ExecuteAsync(new() { Type = "window.list", Id = WindowCatalogChecks.Id() }, default);
+        check(listed.Windows?.Length == 3 && listed.Windows[0].X == 100 && listed.Windows[0].Width == 640 &&
+            listed.DesktopWidth == 1920 && listed.DesktopHeight == 1080,
+            "window.list 附带窗口桌面矩形与虚拟桌面物理尺寸");
+        check(!string.IsNullOrEmpty(listed.Windows![0].Group) &&
+            listed.Windows[0].Group == listed.Windows[1].Group &&
+            listed.Windows[0].Group != listed.Windows[2].Group &&
+            listed.Windows[0].Group != "7",
+            "同进程窗口共享匿名 group 分组，不同进程分配不同 group 且不泄露真实 PID");
+        string noteId = listed.Windows![0].Id;
+
+        clock += 200;
+        RemoteReply activated = await catalog.ExecuteAsync(new() { Type = "window.activate", Id = WindowCatalogChecks.Id(), Target = noteId, NoMaximize = true }, default);
+        check(activated.Type == "window.activated" && activated.Maximized == false && platform.LastNoMaximize &&
+            activated.WindowBounds is { X: 100, Y: 80, Width: 640, Height: 480 } &&
+            activated.DesktopWidth == 1920 && activated.DesktopHeight == 1080 &&
+            catalog.ReadFocusedCrop() == new OfficeCropRect(100, 80, 640, 480),
+            "noMaximize 激活保持原尺寸并绑定聚焦裁剪区");
+        check(platform.WatchedHandle == new IntPtr(10), "noMaximize 激活后自动启动目标窗口实时监听");
+        platform.TriggerMoveStart();
+        check(moveEvents.Count == 1 && moveEvents[0] == noteId, "远端标题栏拖动触发 window.moveStart 并携带会话目标 ID");
+        platform.TriggerUpdated(new RemoteWindowBounds { X = 100, Y = 80, Width = 800, Height = 500, MainX = 100, MainY = 80, MainWidth = 640, MainHeight = 480, DesktopWidth = 1920, DesktopHeight = 1080 }, "记事本\r\n*");
+        check(updateEvents.Count == 1 && updateEvents[0].Id == noteId && updateEvents[0].Title == "记事本*" && updateEvents[0].Bounds.Width == 800,
+            "聚焦窗口实时更新推送 window.updated 并清理标题控制字符");
+        platform.TriggerCursor(32513);
+        check(cursorEvents.Count == 1 && cursorEvents[0].Id == noteId && cursorEvents[0].Cursor == 32513,
+            "聚焦窗口系统光标变化推送 window.cursor");
+
+        clock += 200;
+        RemoteReply badResize = await catalog.ExecuteAsync(new() { Type = "window.resize", Id = WindowCatalogChecks.Id(), Target = noteId, Width = 0, Height = 300 }, default);
+        check(badResize.Type == "operation.error" && badResize.Error == "window_invalid", "window.resize 拒绝非法尺寸");
+
+        clock += 200;
+        RemoteReply resized = await catalog.ExecuteAsync(new() { Type = "window.resize", Id = WindowCatalogChecks.Id(), Target = noteId, Width = 900, Height = 600 }, default);
+        check(resized.Type == "window.resized" && resized.WindowBounds is { Width: 900, Height: 600 } &&
+            catalog.ReadFocusedCrop() == new OfficeCropRect(100, 80, 900, 600),
+            "window.resize 调整远端尺寸并刷新聚焦裁剪区");
+
+        RemoteReply cleared = await catalog.ExecuteAsync(new() { Type = "window.crop", Id = WindowCatalogChecks.Id(), Target = null }, default);
+        check(cleared.Type == "window.cropped" && catalog.ReadFocusedCrop() == null && platform.WatchedHandle == IntPtr.Zero && platform.WatchDisposeCount == 1,
+            "window.crop 置空立即恢复整屏并释放拖动监听");
+
+        RemoteReply reCropped = await catalog.ExecuteAsync(new() { Type = "window.crop", Id = WindowCatalogChecks.Id(), Target = noteId }, default);
+        check(reCropped.Type == "window.cropped" && catalog.ReadFocusedCrop() == new OfficeCropRect(100, 80, 900, 600) && platform.WatchedHandle == new IntPtr(10),
+            "window.crop 显式绑定目标窗口并恢复拖动监听");
+
+        platform.Values.RemoveAt(0);
+        clock += 600;
+        await catalog.ExecuteAsync(new() { Type = "window.list", Id = WindowCatalogChecks.Id() }, default);
+        check(catalog.ReadFocusedCrop() == null && platform.WatchedHandle == IntPtr.Zero && platform.WatchDisposeCount == 2,
+            "目标窗口消失后自动清除聚焦裁剪并释放拖动监听");
+
+        // 共享单窗口坐标换算与限幅验证
+        SingleWindowGeometry.ClampResize(50, 5000, 1920, 1080, out int cw, out int ch);
+        check(cw == SingleWindowGeometry.MinWindowWidth && ch == 1080, "SingleWindowGeometry 正确限幅最小与最大尺寸");
+        var crop = new OfficeCropRect(200, 100, 800, 600);
+        bool okCenter = SingleWindowGeometry.MapClientToDesktop(400, 300, 800, 600, crop, 1920, 1080, false, out float nx, out float ny);
+        check(okCenter && Math.Abs(nx * 1919 - 600) < 2 && Math.Abs(ny * 1079 - 400) < 2,
+            "SingleWindowGeometry 客户区中心精确映射到远端窗口中心");
+        bool outside = SingleWindowGeometry.MapClientToDesktop(10, 300, 1200, 600, crop, 1920, 1080, false, out _, out _);
+        bool clampedDrag = SingleWindowGeometry.MapClientToDesktop(10, 300, 1200, 600, crop, 1920, 1080, true, out float cx, out _);
+        check(!outside && clampedDrag && Math.Abs(cx * 1919 - 200) < 2,
+            "SingleWindowGeometry 拒绝黑边点击并在拖拽时钳位到窗口左缘");
+
+        // 单窗口等大小窗换算与远程标题栏拖动热区检查
+        SingleWindowGeometry.FitLocalWindowSize(1200, 900, 1.5, 1.5, 1280, 720, out double dipW, out double dipH);
+        check(Math.Abs(dipW - 800) < 1 && Math.Abs(dipH - 600) < 1,
+            "FitLocalWindowSize 按本机 DPI 将远程窗口尺寸换算为等大 DIP");
+        SingleWindowGeometry.FitLocalWindowSize(2400, 1600, 1.0, 1.0, 1366, 728, out double clampedW, out double clampedH);
+        check(Math.Abs(clampedW - 1366) < 1 && Math.Abs(clampedH - 728) < 1,
+            "FitLocalWindowSize 超出本机工作区时安全限幅");
+        check(SingleWindowGeometry.IsRemoteTitleBarDragZone(200, 20, 800, 600, crop),
+            "远程标题栏中部识别为本机窗口拖动热区");
+        check(!SingleWindowGeometry.IsRemoteTitleBarDragZone(760, 20, 800, 600, crop),
+            "远程标题栏右上角控制按钮区不拦截拖动");
+        check(!SingleWindowGeometry.IsRemoteTitleBarDragZone(200, 2, 800, 600, crop),
+            "窗口上沿缩放边框不误判为标题栏拖动热区");
+        check(!SingleWindowGeometry.IsRemoteTitleBarDragZone(200, 120, 800, 600, crop),
+            "远程窗口内容区不误判为标题栏拖动热区");
+        check(!SingleWindowGeometry.ExceedsDragThreshold(100, 20, 104, 23) &&
+              SingleWindowGeometry.ExceedsDragThreshold(100, 20, 106, 20),
+            "标题栏点击与 6px 拖拽阈值区分正确");
+
+        // 原协议视频分辨率缩放换算与右键菜单锚定防跳动验证
+        OfficeCropRect? scaledCrop = SingleWindowGeometry.ScaleCropToFrame(new OfficeCropRect(300, 150, 900, 600), 1920, 1080, 1280, 720);
+        check(scaledCrop == new OfficeCropRect(200, 100, 600, 400),
+            "ScaleCropToFrame 将 1080p 桌面窗口精确换算到 720p 原协议视频帧");
+        SingleWindowGeometry.FitLocalWindowSize(800, 600, 1.5, 1.5, 1280, 720, out double logicalW, out double logicalH, pixelExact: false);
+        check(Math.Abs(logicalW - 800) < 1 && Math.Abs(logicalH - 600) < 1,
+            "FitLocalWindowSize 非 1:1 模式下按逻辑尺寸放大适配高 DPI");
+        var mainRect = new OfficeCropRect(300, 200, 600, 400);
+        var expandedLeft = new OfficeCropRect(180, 200, 720, 400);
+        SingleWindowGeometry.AnchorExpandedWindow(400, 150, mainRect, mainRect, expandedLeft, mainRect, 1.0, 1.0, true, 0, 0, 1920, 1040, 720, 400, out double anchoredLeft, out double anchoredTop);
+        check(Math.Abs(anchoredLeft - 280) < 1 && Math.Abs(anchoredTop - 150) < 1,
+            "AnchorExpandedWindow 在右键菜单向左外扩时反向补偿 Left 保持主画面不动");
+
+        // 远端任务栏顺序稳定性与 active 前台标记验证
+        var orderPlatform = new SinglePlatform();
+        orderPlatform.Values.Clear();
+        orderPlatform.Values.Add(new DesktopWindow(new IntPtr(30), 30, 31, "Chrome", "后打开浏览器", active: true, createdOrder: 2000));
+        orderPlatform.Values.Add(new DesktopWindow(new IntPtr(10), 10, 11, "Notepad", "先打开记事本", active: false, createdOrder: 1000));
+        var orderCatalog = new WindowCatalog(orderPlatform, () => true, () => clock);
+        clock += 600;
+        RemoteReply ordered = await orderCatalog.ExecuteAsync(new() { Type = "window.list", Id = WindowCatalogChecks.Id() }, default);
+        check(ordered.Windows?.Length == 2 &&
+            ordered.Windows[0].Title == "先打开记事本" && !ordered.Windows[0].Active &&
+            ordered.Windows[1].Title == "后打开浏览器" && ordered.Windows[1].Active,
+            "window.list 按远端进程创建先后排序且准确标记 active 前台窗口");
     }
 }

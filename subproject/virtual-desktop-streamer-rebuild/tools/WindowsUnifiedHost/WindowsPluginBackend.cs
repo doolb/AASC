@@ -2,18 +2,27 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Aasc.Streamer.Plugin.RemoteGamepad;
+using VirtualDesktop.Server.Platform;
 
 namespace Aasc.WindowsUnifiedHost;
 
 /// <summary>插件经过 HostMediaHub 的音频订阅、输入所有权和权限检查后才访问平台设备。</summary>
 internal sealed class WindowsPluginBackend(PlatformOptions options, string[] accounts, Action<string> log) :
     IHostMediaBackend, IHostInputFeedbackBackend, IHostAccountBackend, IHostClipboardBackend,
-    IHostClipboardImageBackend, IHostDesktopVideoServices, IHostPlatformVideoServices
+    IHostClipboardImageBackend, IHostDesktopVideoServices, IHostPlatformVideoServices, IHostPenBackend
 {
     private readonly WindowsInputInjectionBackend input = new(options, log);
     private readonly WindowsAudioCaptureBackend audio = new(log);
+    private readonly WindowsPenOutput penOutput = new(() =>
+    {
+        DesktopScreen[] screens = DesktopScreen.List();
+        if (screens.Length == 0) return (0, 0, 0, 0);
+        DesktopScreen s = (uint)options.Monitor < screens.Length ? screens[options.Monitor] : screens[0];
+        return (s.Left, s.Top, s.Width, s.Height);
+    });
     private readonly CancellationTokenSource lifetime = new();
     public event Action? Revoked;
+    public IPenOutput? PenOutput => penOutput;
 
     public HostMediaCapabilities GetCapabilities() => new()
     {
@@ -90,6 +99,7 @@ internal sealed class WindowsPluginBackend(PlatformOptions options, string[] acc
     public void Dispose()
     {
         lifetime.Cancel();
+        try { penOutput.Dispose(); } catch (Exception) { }
         try { audio.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
         finally { input.DisposeAsync().GetAwaiter().GetResult(); lifetime.Dispose(); }
     }

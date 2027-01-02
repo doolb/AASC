@@ -1,5 +1,13 @@
 # 待处理
 
+- 待实机验收：在 Windows 宿主机覆盖安装最新一体包 `VirtualDesktop.Streamer.AASC.Setup.exe`（`4ccc08be2e80`）并重启 Linux 宿主机 `LinuxUnifiedHost` 交互终端，验证公网纯 UDP 下原协议、仅端口转发经 IPv6+IPv4 双栈 QUIC 直连，以及 TCP/UDP 反向端口转发（本地 → 远端监听与停用释放）。
+
+- 待实机验收　Windows 网关访问真实 Windows 域内 RDP 目标、USB 与无线 ADB 切换、Android 11 以上实际系统音频和 HDMI 热插拔。详见[网关](design/native-targets.md)。
+
+- 待实机联验：在安装有真实 Wintab 驱动的 Windows 客户端与 Windows 宿主上，实测 `Client.Wpf` Wintab 采集与虚拟 `wintab32.dll`（x64/x86，绿色放入 PS/CSP/SAI 目录及 `wintab32_real.dll` 透传模式）的压感/倾角/橡皮擦绘画体验。
+
+- 待实机复核：61 宿主已完成办公提帧（20/30/60 FPS + ≤25ms 空闲轮询）、`hostName`、远端任务栏顺序与 `active` 前台标记的 `net471` 热更（`0edfc5c6...`，安装器 `ea2f261d...`），及公网办公网关 `BrowserMedia`（`272d0c20d967`）部署，待结合新版 WPF（`6b4bd95274ea`）在日常公网与多屏场景中复核流畅度与单窗口体验。
+
 - 在可中断的 Windows 测试桌面补测锁屏与解锁期间的窗口权限变化，配合 WPF 复核录屏连续性、任务栏设置恢复及切回桌面后是否保留手动更改。另用最小化到托盘的应用检查其自身隐藏行为。[验证步骤](self-test.md#window-fusion)
 
 - 待实机验证跨公网经在线宿主唤醒同网段休眠电脑，核对网卡与电源设置。

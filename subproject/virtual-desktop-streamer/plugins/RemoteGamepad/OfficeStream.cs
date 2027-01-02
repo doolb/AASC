@@ -18,17 +18,23 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
         private int sequence;
         private TaskCompletionSource<bool>? pending;
 
-        private readonly bool extended, yuv;
-
+        private readonly bool extended;
+        private readonly OfficeWire.OfficeMode mode;
         private readonly Func<IOfficeCapture> openCapture;
+        private readonly Func<OfficeCropRect?>? readCrop;
 
         internal OfficeStream(Guid id, OfficeProfile profile, bool extended, Func<IOfficeCapture> openCapture, bool yuv = false)
+            : this(id, profile, extended, openCapture, yuv ? OfficeWire.OfficeMode.Yuv : OfficeWire.OfficeMode.Legacy, null) { }
+
+        internal OfficeStream(Guid id, OfficeProfile profile, bool extended, Func<IOfficeCapture> openCapture,
+            OfficeWire.OfficeMode mode, Func<OfficeCropRect?>? readCrop = null)
         {
             this.id = id;
             this.profile = profile;
-            this.extended = extended;
-            this.yuv = yuv;
+            this.extended = extended || mode != OfficeWire.OfficeMode.Legacy;
+            this.mode = mode;
             this.openCapture = openCapture;
+            this.readCrop = readCrop;
         }
 
         internal void Receive(RemoteRequest request)
@@ -51,7 +57,7 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                 acquired = MediaLease.Gate.Wait(0);
                 if (!acquired) { code = "media_pending"; throw new InvalidOperationException(); }
                 using IOfficeCapture capture = openCapture();
-                OfficeEncoder encoder = new OfficeEncoder(profile, capture.Preview, extended, yuv);
+                OfficeEncoder encoder = new OfficeEncoder(profile, capture.Preview, extended, mode);
                 var pacing = new OfficePacing(profile);
                 var time = Stopwatch.StartNew();
                 bool ready = false;
@@ -80,8 +86,11 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     int next = checked(sequence + 1);
                     long sent = 0;
                     bool reset = encoder.NeedsReset(frame);
+                    OfficeCropRect? crop = readCrop?.Invoke();
+                    if (crop.HasValue) crop = crop.Value.Expand(16, frame.Width, frame.Height);
+                    OfficeCropRect? dirtyBounds = capture is IOfficeDirtyHint dirtyHint ? dirtyHint.LastDirtyBounds : null;
                     TaskCompletionSource<bool>? waiter = null;
-                    foreach (byte[] packet in OfficeWire.Pack(id, next, frame.Width, frame.Height, reset, encoder.Encode(frame, start, stop, pacing.Pressure)))
+                    foreach (byte[] packet in OfficeWire.Pack(id, next, frame.Width, frame.Height, reset, encoder.Encode(frame, start, stop, pacing.Pressure, crop, dirtyBounds)))
                     {
                         stop.ThrowIfCancellationRequested();
                         capture.RequireDesktop();
@@ -105,6 +114,14 @@ namespace Aasc.Streamer.Plugin.RemoteGamepad
                     // 只在图像变动时递增序号。慢接收端不会积攒整屏副本或旧输入事件。
                     int elapsed = (int)Math.Min(60000, time.ElapsedMilliseconds - start);
                     int remaining = extended ? pacing.Delay(sent, elapsed, reset) : profile.Interval - elapsed;
+                    if (sent == 0 && !reset && !encoder.HasPendingRepair && capture is IOfficeWaitable waitable)
+                    {
+                        // 静止且无待补清区域时优先走平台事件阻塞等待（如 Linux poll(xcb_fd)），消除 40Hz 空轮询并实现 <1ms 瞬时唤醒。
+                        await waitable.WaitForEventAsync(250, stop).ConfigureAwait(false);
+                        continue;
+                    }
+                    // 静止空闲帧（0 字节变动）收紧空转采样间隔上限至 25ms，降低敲字/滚动的首帧响应延迟。
+                    if (sent == 0 && !reset && remaining > 25) remaining = 25;
                     if (remaining > 0) await Task.Delay(remaining, stop).ConfigureAwait(false);
                 }
             }

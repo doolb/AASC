@@ -12,5 +12,6 @@
     <ProjectReference Include="../UnifiedHost.Platform/UnifiedHost.Platform.csproj" />
     <ProjectReference Include="../../src/VirtualDesktop.Protocol.Core/VirtualDesktop.Protocol.Core.csproj" />
     <Compile Include="$(Client)/Client.Core/LocalPeer.cs;$(Client)/Client.Core/LocalDiscovery.cs;$(Client)/Shared/InputBridge.cs" Link="Client/%(Filename)%(Extension)" />
+    <Compile Include="../LinuxUnifiedHost/XvncRefreshKeepalive.cs" Link="Host/XvncRefreshKeepalive.cs" />
   </ItemGroup>
 </Project>
