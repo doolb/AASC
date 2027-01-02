@@ -51,3 +51,33 @@ test('两端灰色签名状态即时更新，正文不覆盖状态，完成/失�
     assert.equal(await page.$$eval('.chat-request-status', nodes => nodes.length), 0);
     assert.deepEqual(errors, []);
 });
+
+test('历史 Think 保留英文双引号后的思考、换行和长文本，过滤会话后仍对应正确回复', async t => {
+    const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<div id="chatMessages"></div><div id="chatThinkModal"><div id="chatThinkModalBody"></div></div>');
+    for (const file of ['chat-markdown.js', 'chat.js']) await page.addScriptTag({ path: path.join(root, 'js', file) });
+    const first = 'Let me analyze this question step by step:\n\n1. The user is asking "你多大了" (how old are you)\n'
+        + '长文本 & 引号 '.repeat(150) + '\n"><i id="injected">尾部内容</i>';
+    const second = "第二条 '单引号' & 中文";
+    await page.evaluate((first, second) => {
+        Chat.requestContextUsage = () => {};
+        Chat.session.mode = 'group';
+        Chat.history = [
+            { role: 'assistant', mode: 'private', reasoning: '其他会话' },
+            { role: 'assistant', content: '回答一', reasoning: first },
+            { role: 'assistant', content: '无思考' },
+            { role: 'assistant', content: '回答二', reasoning: second }
+        ];
+        Chat.renderHistory();
+        Chat.renderHistory();
+    }, first, second);
+    assert.deepEqual(await page.$$eval('.chat-think-btn', buttons => buttons.map(b => b.dataset.reasoning)), [first, second]);
+    await page.click('.chat-think-btn');
+    const body = await page.$eval('#chatThinkModalBody', node => node.textContent);
+    assert.ok(body.includes('"你多大了"') && body.includes('尾部内容'));
+    assert.equal(await page.$('#injected'), null);
+    await page.$$eval('.chat-think-btn', buttons => buttons[1].click());
+    assert.equal(await page.$eval('#chatThinkModalBody', node => node.textContent.trim()), second);
+});

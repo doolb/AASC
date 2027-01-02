@@ -1,3 +1,7 @@
+### 聊天 Think 弹窗
+
+- ✅ [2027-01-02] 修复历史思考在英文双引号处截断。chat.js 在 DOM 生成后按当前会话行号绑定完整内容，保留原推理参数和朗读逻辑。chat-progress-browser.test.js、chat-think-ui.test.js 等 72 项测试通过。
+
 ### Windows 服务端 TTS
 
 - ✅ [2027-01-02] 发布 Windows 服务端语音自动下载更新 code/code-v212.zip。对比 v211 仅预期 8 个服务端和控制端文件变化，保留启动器、APK、生产依赖和任务代码包。

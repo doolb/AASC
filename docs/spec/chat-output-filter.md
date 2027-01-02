@@ -142,3 +142,12 @@ Chat.clearHistory():
 - 旧聊天历史无 reasoning/speech 字段时仍显示和播报原有正文。
 - 私聊清空请求包含 `mode=private`、当前 `target` 和 `sessionId`。
 - 私聊清空 HTTP 400/业务失败时控制端显示失败原因。
+
+## 历史按钮绑定
+
+```text
+过滤会话历史 → 批量生成消息 HTML
+  助手有 reasoning → Think 按钮仅记录过滤后的数字行号
+写入 DOM → 按行号取对应原文 → 赋给 button.dataset.reasoning
+恢复流式节点 → 点击任意 Think → 读取 dataset.reasoning → Markdown 安全渲染
+```

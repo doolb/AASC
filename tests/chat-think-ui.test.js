@@ -28,6 +28,7 @@ function createChatHarness(history) {
         innerHTML: '',
         scrollTop: 0,
         scrollHeight: 0,
+        querySelectorAll: () => [],
         querySelector: () => null
     };
     const thinkModal = {
@@ -67,6 +68,7 @@ function createChatHarness(history) {
     vm.runInNewContext(CHAT_SOURCE, context, { filename: 'chat.js' });
 
     const chat = window.Chat;
+    chat.requestContextUsage = () => {};
     chat.history = history;
     chat.renderHistory();
 
@@ -84,7 +86,7 @@ test('控制端历史气泡只内联回答，并可在 Think 弹窗查看 reason
         mode: 'group'
     }]);
     const markup = messagesContainer.innerHTML;
-    const content = markup.match(/<div class="chat-message-content">([\s\S]*?)<\/div>/u)?.[1] || '';
+    const content = markup.match(/<div class="chat-message-content[^"]*"[^>]*>([\s\S]*?)<\/div>/u)?.[1] || '';
 
     assert.match(content, /这是最终回答/u);
     assert.doesNotMatch(content, /检查条件后再回答/u);

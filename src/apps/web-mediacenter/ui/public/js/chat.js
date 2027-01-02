@@ -1260,7 +1260,7 @@ const Chat = {
             return;
         }
         
-        messagesContainer.innerHTML = indexedHistory.map(({ item, originalIndex }) => {
+        messagesContainer.innerHTML = indexedHistory.map(({ item, originalIndex }, row) => {
             let roleClass = item.role || 'user';
             let name = item.name;
             let content = item.content || item.assistant || item.user || '';
@@ -1287,7 +1287,7 @@ const Chat = {
 
             const gameTrace = roleClass === 'assistant' ? this.renderGameTrace(item.gameTrace) : '';
             const thinkButton = roleClass === 'assistant' && item.reasoning
-                ? "<button type=\"button\" class=\"chat-think-btn\" data-reasoning=\"" + this.escapeHtml(item.reasoning) + "\" onclick=\"Chat.showThinkModal(this)\" title=\"查看思考内容\">Think</button>"
+                ? `<button type="button" class="chat-think-btn" data-think-row="${row}" onclick="Chat.showThinkModal(this)" title="查看思考内容">Think</button>`
                 : '';
             const canDeleteRound = !['role', 'temporary'].includes(this.session.mode)
                 && Boolean(item.id)
@@ -1307,6 +1307,11 @@ const Chat = {
             `;
         }).join('');
         
+        // 用过滤后的行号关联历史消息，避免思考原文中的双引号截断 HTML 属性。
+        // 在恢复流式节点前绑定，保留流式按钮已有的独立内容。
+        for (const button of messagesContainer.querySelectorAll('button.chat-think-btn[data-think-row]')) {
+            button.dataset.reasoning = indexedHistory[button.dataset.thinkRow].item.reasoning;
+        }
         for (const button of messagesContainer.querySelectorAll('[data-cancel-image]')) {
             button.addEventListener('click', () => this.cancelImage(button.dataset.cancelImage));
         }

@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 聊天 Think 历史弹窗（2027-01-02）
+
+Chromium 复现英文双引号截断并验证修复。覆盖换行、长文本、特殊字符、会话过滤、重绘和多按钮对应关系。`npm run test:chat-streaming` 70 项与 `node --test tests/chat-think-ui.test.js` 2 项通过。
+
 ## Windows 本机语音生成（2027-01-02）
 
 `node --test tests/windows-tts.test.js tests/server-voice-feature-toggle.test.js src/apps/server/modules/task-engine/task-manager.test.js` 10 项，`npm run test:tts-cpu` 18 项，`npm run test:chat-streaming` 69 项通过。覆盖固定摘要、坏文件、取消、重试、切换地址、旧任务和控制页重连。Windows 程序通过 Wine 合成实测，未连接用户的 Windows 设备。见 [操作说明](usage/tts-cpu.md)。
