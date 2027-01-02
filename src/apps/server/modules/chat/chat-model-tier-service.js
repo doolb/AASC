@@ -33,11 +33,28 @@ function normalizeSelection(raw) {
     };
 }
 
-function createChatModelTierService({ config, getRuntime, getActiveProfile, saveActiveModel, broadcast }) {
+// Responses 客户端会追加 /responses。仅使用服务端监听信息，忽略控制端提交的地址和凭据。
+function chatConnection(apiUrl, images, videos = false) {
+    return { apiUrl, protocol: 'openai-responses', apiKey: '', supportsImageUpload: images, supportsVideoUpload: videos };
+}
+function proxyBaseUrl(address) {
+    if (!address?.port) return null;
+    const host = address.address || '127.0.0.1';
+    const target = { '0.0.0.0': '127.0.0.1', '::': '::1' }[host] || host;
+    return `http://${target.includes(':') ? '[' + target + ']' : target}:${address.port}/v1`;
+}
+function createChatModelTierService({ config, getRuntime, getActiveProfile, saveActiveModel, broadcast,
+    getLocalGateway = () => null, getLoginInstance = () => null }) {
     const motion = createMotionModelService({ config, getRuntime });
     const selection = () => {
         const active = getActiveProfile() || {};
-        const preference = normalizeSelection(config.get(CONFIG_KEY));
+        const stored = config.get(CONFIG_KEY);
+        const preference = normalizeSelection(stored);
+        if (active.mode !== 'agent' && stored?.providerId === 'local' && stored.localModel === active.model
+            && stored.localUrl === active.apiUrl) {
+            return { ...preference, providerId: 'local', modelName: active.model, requestModelName: null,
+                profileName: active.name || '', profileMode: 'llm' };
+        }
         const identified = active.mode === 'agent' ? null : identifyModel(active.model);
         if (identified) preference.tiersByProvider[identified.providerId] = identified.tier;
         return { ...preference, providerId: identified?.providerId || null,
@@ -92,7 +109,18 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
         return runtime.videoService.wait(id,options);
     }
     async function snapshot(extra = {}) {
-        return { type: 'chatModelTierConfig', selection: selection(), providers: await availableProviders(),
+        const local = getLocalGateway();
+        const runtime = getRuntime();
+        const status = runtime?.getStatus?.();
+        const instanceId = status?.running && getLoginInstance(status.address?.port);
+        const loginProviders = instanceId ? (await runtime.providerRegistry.listProviders())
+            .filter(provider => provider.enabled !== false && Object.hasOwn(PROVIDER_TIERS, provider.id))
+            .map(({ id }) => ({ id, name: PROVIDER_TIERS[id].label })) : [];
+        const current = selection();
+        const connectionUrl = current.providerId === 'local' ? local?.apiUrl : proxyBaseUrl(status?.address);
+        return { type: 'chatModelTierConfig', selection: current, providers: await availableProviders(),
+            local, loginProviders, loginInstanceId: instanceId || null,
+            connectionUrl: current.providerId ? connectionUrl : null,
             uploadCapabilities: { images: getActiveProfile()?.supportsImageUpload !== false, videos: getActiveProfile()?.supportsVideoUpload === true,
                 disabled: getActiveProfile()?.mode === 'agent' },
             imageSelection: imageSelection(), imageProviders: await imageProviders(),
@@ -142,12 +170,26 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
                 throw new Error('缺少 Provider 选择');
             }
             const providerId = data.providerId;
+            if (providerId === 'local') {
+                const local = getLocalGateway();
+                if (!local?.running) throw new Error('请先启动本地 LLM 网关');
+                const model = local.models.find(item => item.id === data.model);
+                if (!model) throw new Error('本地模型尚未就绪，请检查设备和模型加载状态');
+                const active = getActiveProfile();
+                if (!active || active.mode === 'agent') throw new Error('当前配置不是普通 LLM');
+                await saveActiveModel(model.id, { providerId, localModel: model.id, localUrl: local.apiUrl,
+                    tiersByProvider: selection().tiersByProvider }, chatConnection(local.apiUrl, model.images));
+                const message = await snapshot({ success: true, requestId: data.requestId });
+                broadcast(message);
+                return message;
+            }
             if (!Object.hasOwn(PROVIDER_TIERS, providerId)) {
                 throw new Error('Provider 没有三档映射');
             }
             if (Object.hasOwn(data, 'tier') && !TIERS.includes(data.tier)) {
                 throw new Error('模型档位不合法');
             }
+            const runtime = getRuntime();
             const providers = await availableProviders();
             if (!providers.some(provider => provider.id === providerId)) {
                 throw new Error('Provider 未登录或不可用');
@@ -160,7 +202,13 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
             next.tiersByProvider[providerId] = tier;
             // 当前 LLM 配置保存真实提交给 Chat2API 的请求名；旧配置名称继续用于档位识别。
             const requestModel = tierRequestModel(providerId, tier);
-            await saveActiveModel(requestModel, next);
+            // 查询账号期间任务可能停止或重启，绝不能沿用上一个服务的 URL 或密钥。
+            const status = runtime?.getStatus?.();
+            if (runtime !== getRuntime() || !status?.running || !status.address?.port) throw new Error('Chat2API 代理已变化，请重新选择');
+            const address = status.address;
+            if (data.loginInstanceId && data.loginInstanceId !== getLoginInstance(address?.port)) throw new Error('登录实例已切换，请重新选择');
+            const apiUrl = proxyBaseUrl(address);
+            await saveActiveModel(requestModel, next, chatConnection(apiUrl, true, providerId === 'glm'));
             const message = await snapshot({ success: true, requestId: data.requestId });
             broadcast(message);
             return message;
@@ -173,7 +221,7 @@ function createChatModelTierService({ config, getRuntime, getActiveProfile, save
     async function resolveForChat() {
         const current = selection();
         if (current.profileMode === 'agent') return null;
-        if (!current.providerId) return null;
+        if (!current.providerId || current.providerId === 'local') return null;
         const runtime = getRuntime();
         if (!runtime?.getStatus?.().running) throw new Error('Chat2API 代理尚未运行');
         if (!(await availableProviders()).some(provider => provider.id === current.providerId)) {

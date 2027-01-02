@@ -821,7 +821,17 @@ const chatModelTierService = createChatModelTierService({
     config,
     getRuntime: () => [...runningChat2ApiRuntimes].reverse().find(runtime => runtime.getStatus().running) || null,
     getActiveProfile: () => chat.getProfileByName(chat.getActiveProfile()),
-    saveActiveModel: (model, preference) => piProfileConfig.updateActiveModel(model, preference),
+    // 只返回已加载模型。清单包含未下载的条目，不能仅以出现在清单中为准。
+    getLocalGateway: () => {
+        const running = llmGatewayService.localExecutorUsers > 0;
+        const models = running ? llmModelManifestService.readDefinitions()
+            .filter(model => model.enabled !== false && llmRouter.getCandidates(model.modelId).length > 0)
+            .map(model => ({ id: model.modelId, name: model.displayName || model.modelId, images: model.multimodal === true })) : [];
+        return { running, models, apiUrl: `${useHttps ? 'https' : 'http'}://127.0.0.1:${PORT}/v1` };
+    },
+    getLoginInstance: port => [...(taskManager?.instances.values() || [])].find(instance =>
+        instance.taskName === 'chat2api.proxy' && instance.status === 'running' && Number(instance.params?.port) === port)?.instanceId,
+    saveActiveModel: (model, preference, connection) => piProfileConfig.updateActiveModel(model, preference, connection),
     broadcast: message => {
         broadcastToControls(message);
         for (const [displayId] of displayClients) sendToDisplay(displayId, message);

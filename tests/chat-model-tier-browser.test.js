@@ -164,3 +164,37 @@ test('两端生图选择等待权威回执，不覆盖聊天档位', { skip: !ch
         assert.equal(await page.$eval(`#${side}ChatModelTierPanel .is-selected`,n=>n.textContent),'专业');
     }
 });
+
+test('本地选模型，未登录网页先认证再提交，显示端不接触登录入口', { skip: !chrome }, async t => {
+    const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<div id="control"></div><div id="display"></div>');
+    await page.addStyleTag({ path: path.join(root, 'css/chat-model-tier-picker.css') });
+    await page.addScriptTag({ path: path.join(root, 'js/chat-model-tier-picker.js') });
+    await page.evaluate(() => {
+        window.sent = [];
+        window.Chat2APIRemoteLogin = { open: options => { window.loginOptions = options; } };
+        const snapshot = { type: 'chatModelTierConfig', selection: { providerId: 'local', modelName: 'a', tiersByProvider: { qwen: 'flash' } },
+            local: { running: true, models: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] },
+            providers: [], loginInstanceId: 'instance', loginProviders: [{ id: 'qwen', name: 'Qwen' }] };
+        for (const prefix of ['control', 'display']) {
+            const picker = ChatModelTierPicker.create({ host: document.getElementById(prefix), prefix, send: m => { sent.push(m); return true; } });
+            picker.setConnected(true);
+            picker.handleMessage(snapshot);
+        }
+    });
+    await page.click('#controlChatModelTierToggle');
+    const prefix = '#controlChatModelTierPanel ';
+    assert.equal(await page.$eval(prefix + '[data-login]', el => el.hidden), true);
+    assert.equal(await page.$eval(prefix + '.chat-model-tier-levels', el => getComputedStyle(el).display), 'none');
+    assert.equal(await page.$('#displayChatModelTierPanel [data-provider] option[value="qwen"]'), null);
+    await page.select(prefix + '[data-local-model]', 'b');
+    assert.deepEqual(await page.evaluate(() => sent.at(-1)), { type: 'setChatModelTierSelection', providerId: 'local', model: 'b' });
+    await page.select(prefix + '[data-provider]', 'qwen');
+    await page.click(prefix + '[data-login]');
+    assert.equal(await page.evaluate(() => loginOptions.providerId), 'qwen');
+    assert.equal(await page.evaluate(() => sent.at(-1).providerId), 'local');
+    await page.evaluate(() => loginOptions.onSaved());
+    assert.deepEqual(await page.evaluate(() => sent.at(-1)), { type: 'setChatModelTierSelection', providerId: 'qwen', tier: 'flash', loginInstanceId: 'instance' });
+});

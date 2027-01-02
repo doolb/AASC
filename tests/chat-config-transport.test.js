@@ -87,7 +87,10 @@ test('offline server-app 将内置 HTTPS LLM 传输上下文注入聊天服务',
         'utf8'
     );
 
-    assert.match(server, /chat\.init\(config\.get\(['"]chat['"],\s*\{\}\),\s*\{[\s\S]{0,500}offlineNodeMode:\s*OFFLINE_NODE_MODE[\s\S]{0,500}localLlmBaseUrl:[\s\S]{0,500}localLlmHostnames:/u);
+    const init = server.match(/chat\.init\(config\.get\(['"]chat['"],\s*\{\}\),\s*\{([\s\S]*?)\n\}\);/u)?.[1] || '';
+    assert.match(init, /offlineNodeMode:\s*OFFLINE_NODE_MODE/u);
+    assert.match(init, /localLlmBaseUrl:.*127\.0\.0\.1:.*PORT.*\/v1/u);
+    assert.match(init, /localLlmHostnames:\s*\[getLocalIP\(\)\]/u);
 });
 
 test('WSViewBind 控制端 chatMessage 应进入统一聊天处理器', () => {
@@ -97,5 +100,6 @@ test('WSViewBind 控制端 chatMessage 应进入统一聊天处理器', () => {
     );
 
     assert.match(server, /async function handleChatMessageRequest\(data,\s*\{\s*displayId,\s*ws\s*\}\)/u);
-    assert.match(server, /async function handleControlMessageFallback\(data, ws\)\s*\{[\s\S]{0,1200}if \(data\.type === 'chatMessage'\)\s*\{[\s\S]{0,300}handleChatMessageRequest\(data,\s*\{\s*displayId,\s*ws\s*\}\)/u);
+    const handler = server.match(/async function handleControlMessageFallback\(data, ws\)\s*\{([\s\S]*?)\n\}/u)?.[1] || '';
+    assert.match(handler, /if \(data\.type === 'chatMessage'\)\s*\{\s*await handleChatMessageRequest\(data,\s*\{\s*displayId,\s*ws\s*\}\)/u);
 });

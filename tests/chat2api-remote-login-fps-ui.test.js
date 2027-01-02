@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 
-async function loginFixture() {
+async function loginFixture(onSaved) {
   const sent = [], timers = new Map(), handlers = new Map();
   let timerId = 0, now = 0, decode;
   const element = () => ({ value: '', addEventListener() {}, setAttribute() {}, removeAttribute() {}, focus() {} });
@@ -18,7 +18,7 @@ async function loginFixture() {
   const ui = context.window.Chat2APIRemoteLogin;
   const respond = (request, extra = {}) => handlers.get('message')({ data: JSON.stringify({ type: 'chat2apiRemoteLoginResult', requestId: request.requestId, success: true, sessionId: 's', ...extra }) });
   const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
-  const opening = ui.open({ providerId: 'deepseek', instanceId: 'one' });
+  const opening = ui.open({ providerId: 'deepseek', instanceId: 'one', onSaved });
   assert.equal(sent[0].type, 'getChat2ApiRemoteLoginConfig');
   respond(sent.find(value => value.action === 'open')); await opening;
   const request = sent.find(value => value.action === 'frame'); assert.ok(request);
@@ -113,4 +113,18 @@ test('输入失败时不自动保存，关闭后不发送积压输入', async ()
   respond(pending); await flush();
   assert.equal(inputCount(), 2);
   respond(sent.at(-1)); await closing;
+});
+
+test('快选登录仅在保存成功后回调，失败仍可重试', async () => {
+  let count = 0;
+  const { fields, sent, flush, respond } = await loginFixture(() => count++);
+  const button = fields['[data-action="complete"]'];
+  for (const success of [false, true]) {
+    const saving = button.onclick({ currentTarget: button });
+    await flush();
+    assert.equal(sent.at(-1).action, 'complete');
+    respond(sent.at(-1), { success });
+    await saving;
+    assert.equal(count, Number(success));
+  }
 });

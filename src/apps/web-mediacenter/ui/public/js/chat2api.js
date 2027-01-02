@@ -450,13 +450,14 @@
       } catch (error) { this.message(`外部认证添加失败：${error.message}`, true); }
     },
 
-    async startLogin(providerId) {
+    async startLogin(providerId, onSaved) {
       try {
         if (!window.NativeControl?.openChat2ApiLogin && window.Chat2APIRemoteLogin) {
           await window.Chat2APIRemoteLogin.open({ providerId, instanceId: this.instanceId });
           return;
         }
         this.loginSession = await this.request('/api/chat2api/oauth/start', { method: 'POST', body: JSON.stringify({ providerId }) });
+        if (onSaved) this.loginSession.onSaved = onSaved;
         const completeButton = document.getElementById('chat2apiCompleteLogin');
         if (completeButton) completeButton.hidden = false;
         if (this.loginSession.androidWebView
@@ -469,9 +470,17 @@
           }
           this.message('Android 隔离登录页打开失败，已回退到手工凭据方式。', true);
         }
+        if (onSaved && window.Chat2APIRemoteLogin) {
+          this.loginSession = null;
+          await window.Chat2APIRemoteLogin.open({ providerId, instanceId: this.instanceId, onSaved });
+          return;
+        }
         const loginWindow = window.open(this.loginSession.loginUrl, '_blank', 'noopener');
         this.message(loginWindow ? '已打开官方登录页，登录后将 Token/Cookie 粘贴到下方。' : '浏览器阻止了弹窗，请手动打开登录地址：' + this.loginSession.loginUrl);
-      } catch (error) { this.message(error.message, true); }
+      } catch (error) {
+        if (onSaved) throw error;
+        this.message(error.message, true);
+      }
     },
 
     async completeNativeLogin(nativeResult) {
@@ -498,10 +507,12 @@
           }),
         });
         // 请求期间可能开始另一个登录，迟到结果不能清理新的会话。
-        if (this.loginSession === session) this.loginSession = null;
+        if (this.loginSession !== session) return;
+        this.loginSession = null;
         if (window.NativeControl && typeof window.NativeControl.closeChat2ApiLogin === 'function') {
           window.NativeControl.closeChat2ApiLogin();
         }
+        if (session.onSaved) return session.onSaved();
         await this.refresh();
         this.message(this.savedAccountMessage(savedResult.account));
       } catch (error) { this.message(error.message, true); }

@@ -23,9 +23,11 @@
         panel.innerHTML = `<div class="chat-model-tier-header"><strong>聊天模型</strong><button type="button" data-close aria-label="关闭模型面板">×</button></div>
             <p class="chat-model-tier-scope">两端共享；只影响后续普通 LLM 聊天。</p>
             <label>当前 Provider<select data-provider disabled></select></label>
+            <label data-local hidden>本地模型<select data-local-model></select></label>
             <p class="chat-model-tier-current" data-current-model></p>
             <div class="chat-model-tier-levels" role="group" aria-label="模型档位"></div>
-            <button type="button" class="chat-model-tier-login" data-login disabled title="后续版本开放">外部登录（后续开放）</button>
+            <button type="button" class="chat-model-tier-login" data-login disabled>外部登录</button>
+            <p data-connection class="chat-model-tier-scope" hidden></p>
             <hr><strong>生图模型</strong><label>Provider<select data-image-provider></select></label>
             <label>模型<select data-image-model></select></label><p data-image-note class="chat-model-tier-scope"></p>
             <hr><strong>生视频模型</strong><label>Provider<select data-video-provider></select></label>
@@ -47,6 +49,12 @@
         const levels = panel.querySelector('.chat-model-tier-levels');
         const currentModel = panel.querySelector('[data-current-model]');
         const status = panel.querySelector('[data-status]');
+        const localRow = panel.querySelector('[data-local]');
+        const localModel = panel.querySelector('[data-local-model]');
+        const login = panel.querySelector('[data-login]');
+        const connection = panel.querySelector('[data-connection]');
+        // 未登录或未就绪只预览，不替换服务器当前正在使用的模型。
+        let preview = '';
         let connected = false;
         let snapshot = null;
 
@@ -89,10 +97,16 @@
             motionEnabled.disabled = !connected || !snapshot || !motion.model;
             const selection = snapshot?.selection || {};
             const providers = Array.isArray(snapshot?.providers) ? snapshot.providers : [];
-            const providerId = selection.providerId || '';
+            const providerId = preview || selection.providerId || '';
+            const local = providerId === 'local';
+            const loginProviders = isDisplay ? [] : snapshot?.loginProviders || [];
+            const available = providers.some(item => item.id === providerId);
+            const extras = loginProviders.filter(item => !providers.some(p => p.id === item.id))
+                .map(item => ({ id: item.id, name: item.name + '（未登录）' }));
             const isAgent = selection.profileMode === 'agent';
-            const options = [{ id: '', name: isAgent ? 'Agent 配置' : '请选择 Provider' }, ...providers];
-            if (providerId && !providers.some(provider => provider.id === providerId)) {
+            const options = [{ id: '', name: isAgent ? 'Agent 配置' : '请选择 Provider' }, ...providers, ...extras];
+            if (snapshot?.local) options.splice(1, 0, { id: 'local', name: '本地 LLM' });
+            if (providerId && !options.some(provider => provider.id === providerId)) {
                 options.push({ id: providerId, name: `${providerId}（当前不可用）` });
             }
             providerSelect.replaceChildren();
@@ -104,11 +118,25 @@
             }
             providerSelect.value = providerId;
             providerSelect.disabled = !connected || !snapshot || isAgent;
+            localRow.hidden = !local;
+            levels.hidden = local;
+            login.hidden = isDisplay || local || isAgent;
+            login.disabled = !connected || login.hidden || !snapshot?.loginInstanceId ||
+                !loginProviders.some(item => item.id === providerId);
+            const models = snapshot?.local?.models || [];
+            fill(localModel, models, selection.providerId === 'local' ? selection.modelName : '');
+            localModel.disabled = !connected || isAgent || !models.length;
+            connection.hidden = !snapshot?.connectionUrl || Boolean(preview) || isAgent;
+            connection.textContent = connection.hidden ? '' : 'Responses · ' + snapshot.connectionUrl;
             currentModel.textContent = isAgent
                 ? 'Chat2API 请求模型名：不适用（Agent 配置）'
                 : selection.requestModelName
                     ? `Chat2API 请求模型名：${selection.requestModelName}`
                     : `当前配置模型名（未匹配三档）：${selection.modelName || '未配置'}`;
+            if (local) {
+                currentModel.textContent = models.length ? '模型 ID · ' + (localModel.value || '请选择本地模型')
+                    : snapshot?.local?.running ? '暂无就绪模型，请启用设备并等待加载后重新打开面板' : '请先启动本地 LLM 网关';
+            } else if (preview) currentModel.textContent = '请先完成外部登录，当前聊天配置不变';
             levels.replaceChildren();
             const tier = selection.tiersByProvider?.[providerId];
             for (const [value, label] of Object.entries(LABELS)) {
@@ -125,6 +153,8 @@
             if (!connected) status.textContent = '等待连接服务器';
             else if (!snapshot) status.textContent = '等待同步模型设置';
             else if (isAgent) status.textContent = '当前为 Agent 配置，请先切换到普通 LLM 配置';
+            else if (local) status.textContent = localModel.value ? '当前使用本地 LLM 网关' : '当前聊天配置未变';
+            else if (preview) status.textContent = '完成登录后自动切换';
             else if (providers.length === 0) status.textContent = '暂无已配置账号且支持三档的 Provider';
             else if (providerId && !providers.some(provider => provider.id === providerId)) status.textContent = '当前 Provider 不可用，请重新选择';
             else status.textContent = providerId
@@ -132,9 +162,10 @@
                 : '当前模型名未匹配三档，仍沿用 LLM 配置';
         }
 
-        function choose(providerId, tier) {
+        function choose(providerId, tier, extra = {}) {
             if (!providerId) return;
-            const message = { type: 'setChatModelTierSelection', providerId,
+            preview = '';
+            const message = { type: 'setChatModelTierSelection', providerId, ...extra,
                 ...(tier ? { tier } : {}) };
             if (!send(message)) {
                 render();
@@ -155,8 +186,51 @@
             }
         });
         panel.querySelector('[data-close]').addEventListener('click', close);
-        providerSelect.addEventListener('change', () => choose(providerSelect.value,
-            snapshot?.selection?.tiersByProvider?.[providerSelect.value]));
+        providerSelect.addEventListener('change', () => {
+            const id = providerSelect.value;
+            preview = '';
+            if (!id) return render();
+            if (id === 'local' && snapshot?.local?.models?.length) {
+                return choose(id, null, { model: snapshot.local.models[0].id });
+            }
+            if (!snapshot?.providers?.some(item => item.id === id)) {
+                preview = id;
+                return render();
+            }
+            choose(id, snapshot.selection.tiersByProvider?.[id]);
+        });
+        localModel.addEventListener('change', () => {
+            if (localModel.value) choose('local', null, { model: localModel.value });
+            else render();
+        });
+        async function openExternalLogin() {
+            if (login.disabled || !connected) return false;
+            const providerId = providerSelect.value;
+            const instanceId = snapshot.loginInstanceId;
+            const saved = () => {
+                if (!connected) return;
+                // 保存成功的选择回执本身包含最新账号状态，避免额外并发读取把旧值覆盖回来。
+                if (providerId !== providerSelect.value || instanceId !== snapshot?.loginInstanceId) {
+                    send({ type: 'getChatModelTierConfig' });
+                    return;
+                }
+                choose(providerId, snapshot.selection.tiersByProvider?.[providerId], { loginInstanceId: instanceId });
+            };
+            try {
+                if (root.NativeControl?.openChat2ApiLogin && root.Chat2APIControl) {
+                    root.Chat2APIControl.setProxyAddress('', instanceId);
+                    await root.Chat2APIControl.startLogin(providerId, saved);
+                } else {
+                    if (!root.Chat2APIRemoteLogin) throw new Error('未加载网页登录组件，请刷新控制端');
+                    await root.Chat2APIRemoteLogin.open({ providerId, instanceId, onSaved: saved });
+                }
+                return true;
+            } catch (error) {
+                currentModel.textContent = error.message;
+                return false;
+            }
+        }
+        login.addEventListener('click', openExternalLogin);
         const chooseImage = (providerId, model) => {
             if (!providerId || !model) return;
             const sent = send({ type: 'setChatModelTierSelection', purpose: 'image', providerId, model });
@@ -189,17 +263,21 @@
             handleMessage(message) {
                 if (message?.type === 'chatActionStatus') { panel.querySelector('[data-motion-status]').textContent = message.message || message.state; return; }
                 if (message?.type !== 'chatModelTierConfig') return;
+                if (message.selection?.profileMode === 'agent' || snapshot?.loginInstanceId !== message.loginInstanceId) preview = '';
                 snapshot = message;
                 render();
-                if (message.success === false) status.textContent = message.message || '模型设置未保存';
+                if (message.success === false) {
+                    status.textContent = message.message || '模型设置未保存';
+                    if (!message.purpose) currentModel.textContent = status.textContent;
+                }
             },
             setConnected(value) {
                 connected = value === true;
-                if (!connected) snapshot = null;
+                if (!connected) { snapshot = null; preview = ''; }
                 render();
                 if (connected) send({ type: 'getChatModelTierConfig' });
             },
-            openExternalLogin() { return false; }
+            openExternalLogin
         });
     }
 

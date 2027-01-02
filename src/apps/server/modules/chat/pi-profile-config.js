@@ -76,7 +76,7 @@ class PiProfileConfig {
             const selected = profiles.find(profile => profile.name === activeProfile) || {};
             const stored = { ...this.config.get('chat', {}), ...this.chat.pickGlobalChatConfig(this.chat.getConfig()),
                 llmProfiles: profiles, activeProfile,
-                ...Object.fromEntries(['apiUrl', 'model', 'apiKey', 'maxTokens', 'temperature', 'contextCount', 'promptFormat', 'mode', 'backend']
+                ...Object.fromEntries(['apiUrl', 'model', 'apiKey', 'protocol', 'supportsImageUpload', 'supportsVideoUpload', 'maxTokens', 'temperature', 'contextCount', 'promptFormat', 'mode', 'backend']
                     .filter(key => selected[key] !== undefined).map(key => [key, selected[key]])),
                 ...internal.chatOverrides };
             if (this.config.set('chat', stored) === false) throw new Error('配置持久化失败');
@@ -89,15 +89,24 @@ class PiProfileConfig {
         } catch (error) { return { ...this.snapshot(), status: 'error', message: error.message }; }
     }
 
-    /** 模型快选只改当前普通 LLM 的模型名，复用配置修订检查和一次持久化写入。 */
-    async updateActiveModel(model, modelTierSelection) {
+    /** 模型快选同步当前普通 LLM 的连接信息，复用配置修订检查和一次持久化写入。 */
+    async updateActiveModel(model, modelTierSelection, connection) {
         const before = this.snapshot();
         const active = before.profiles.find(profile => profile.name === before.activeProfile);
         if (!active || active.mode === 'agent') throw new Error('当前配置不是普通 LLM');
-        const profiles = before.profiles.map(profile => profile.name === active.name
-            ? { ...profile, model } : profile);
-        const result = await this.update({ type: 'chatProfilesSave', profiles,
-            profileName: active.name, revision: before.revision },
+        // 内置聊天走本网关或实例内部认证。原配置含密钥时保留原件，防止覆盖后无法切回。
+        const copy = Boolean(connection && active.apiKey);
+        let name = active.name;
+        if (copy) {
+            const base = `${active.name} · 快选`;
+            name = base;
+            for (let n = 2; before.profiles.some(item => item.name === name); n++) name = `${base} ${n}`;
+        }
+        const updated = { ...active, ...connection, name, model };
+        const profiles = copy ? [...before.profiles, updated]
+            : before.profiles.map(profile => profile.name === active.name ? updated : profile);
+        const result = await this.update({ type: 'chatProfilesSave', profiles, name,
+            profileName: name, revision: before.revision },
         { chatOverrides: { modelTierSelection } });
         if (result.status !== 'success') throw new Error(result.message || '模型配置保存失败');
         return result;

@@ -160,6 +160,7 @@
         if (session !== current) return;
         clearInputs();
         session = null; generation++; clearTimeout(pollTimer); dialog.hidden = true; image.removeAttribute('src');
+        if (current.onSaved) return current.onSaved();
         await window.Chat2APIControl?.refresh();
         window.Chat2APIControl?.message('账号已保存。');
       } catch (error) { notice.textContent = error.message; }
@@ -230,7 +231,7 @@
     session = null;
     if (dialog) { dialog.hidden = true; image.removeAttribute('src'); text.value = ''; }
   }
-  async function open({ providerId, accountId, instanceId }) {
+  async function open({ providerId, accountId, instanceId, onSaved }) {
     if (opening || session?.saving) return;
     ensureDialog(); connect();
     if (session && !window.confirm('切换将关闭当前登录页面，尚未保存的登录不会保存，是否继续？')) return;
@@ -240,7 +241,7 @@
     try {
       const opened = await request('open', { providerId, accountId, instanceId, replace: Boolean(session) });
       if (version !== generation) { await request('close', { sessionId: opened.sessionId }); return; }
-      session = { ...opened, queue: [], sequence: session?.sessionId === opened.sessionId ? session.sequence : 0 };
+      session = { ...opened, onSaved, queue: [], sequence: session?.sessionId === opened.sessionId ? session.sequence : 0 };
       pollingEnabled = true;
       notice.textContent = providerId === 'doubaochat' ? '请完成登录，并手动发送一条消息，等待完整回复后点“完成登录并保存”。' : '请在官网完成登录；需要时操作一次官网功能以取得凭据，再点“完成登录并保存”。';
       void poll(version);

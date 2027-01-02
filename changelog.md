@@ -1,3 +1,9 @@
+### 聊天模型快选与外部登录
+
+- ✅ [2027-01-02] server-app.js、chat-model-tier-service.js 和 pi-profile-config.js 按服务运行状态填入模型、URL、协议和上传能力，保留原配置密钥，阻止失效实例覆盖配置。
+  - chat-model-tier-picker.js 和同名 CSS 支持双端本地模型选择。chat2api.js、chat2api-remote-login.js 在原生或远程登录保存后通知控制端快选。
+  - 浏览器、档位及配置等 45 项，远程登录 22 项，本地服务控制 11 项通过。Windows 真实账号与 GPU 联调待实机验收。
+
 ### Chat2API 登录输入队列
 
 - ✅ [2027-01-02] 发布 Chat2API 服务更新 code/code-v215.zip。对比 v214 仅 Chat2API 模块、控制端及对应测试变化，保留启动器、APK、生产依赖和任务代码包。

@@ -197,3 +197,13 @@ test('新增认证隐藏 DeepSeek 与 Kimi，映射编辑器和已有账号仍�
   assert.match(content.innerHTML, /id="chat2apiMappingProvider"[^>]*>.*deepseek.*kimi/);
   assert.match(content.innerHTML, /data-chat2api-account-web="prior"/);
 });
+
+test('快选原生登录在凭据保存之后通知选择器，避免刷新其他实例账号面板', async () => {
+  const f = nativeControlFixture();
+  let saved = 0;
+  f.control.loginSession.onSaved = () => saved++;
+  await f.control.completeNativeLogin({ success: true, state: 'sample-state', providerId: 'doubaochat', credentials: { cookie: 'test' } });
+  assert.equal(saved, 1);
+  assert.equal(f.refreshes(), 0);
+  assert.equal(f.requests.length, 1);
+});

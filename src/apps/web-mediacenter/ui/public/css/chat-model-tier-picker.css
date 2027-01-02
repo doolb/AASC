@@ -1,5 +1,5 @@
 /* 模型快选沿用右下角控制组和显示端安全区锚点。 */
-.chat-model-tier-panel[hidden] { display: none !important; }
+.chat-model-tier-panel[hidden], .chat-model-tier-panel [hidden] { display: none !important; }
 .chat-model-tier-panel {
     box-sizing: border-box; width: min(310px, calc(100vw - 92px));
     max-height: min(460px, calc(100dvh - 100px)); overflow: auto;
@@ -17,6 +17,7 @@
     color: #fff; font: inherit; font-size: 14px;
 }
 .control-chat-model-tier-panel { position: absolute; right: 60px; bottom: 0; z-index: 2; }
+.chat-model-tier-panel [data-connection], .chat-model-tier-current { overflow-wrap: anywhere; }
 .chat-model-tier-header { display: flex; justify-content: space-between; align-items: center; }
 .chat-model-tier-header strong { font-size: 15px; }
 .chat-model-tier-header button { border: 0; background: transparent; color: inherit; font: 24px/1 system-ui; cursor: pointer; }

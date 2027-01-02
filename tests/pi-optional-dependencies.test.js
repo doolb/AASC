@@ -229,3 +229,23 @@ test('实际控制端确认携带旧指纹；失败恢复表单，成功才应�
         assert.equal(f.chat.profileSaving, false);
     }
 });
+
+test('模型快选保留含密钥的原配置并一次提交新连接和偏好', async () => {
+    const f = configFixture([{ name: '原配置', mode: 'llm', apiKey: 'fictional', temperature: 0.4, contextCount: 7 }]);
+    const connection = { protocol: 'openai-responses', apiKey: '', apiUrl: 'http://127.0.0.1:9090/v1',
+        supportsImageUpload: true, supportsVideoUpload: false };
+    await f.coordinator.updateActiveModel('model-a', { providerId: 'local' }, connection);
+    const state = f.persisted();
+    assert.equal(state.llmProfiles[0].apiKey, 'fictional');
+    assert.equal(state.llmProfiles[1].apiKey, '');
+    assert.equal(state.activeProfile, state.llmProfiles[1].name);
+    assert.equal(state.apiKey, '');
+    assert.equal(state.temperature, 0.4);
+    assert.equal(state.contextCount, 7);
+    assert.equal(state.apiUrl, connection.apiUrl);
+    assert.equal(state.protocol, connection.protocol);
+    assert.equal(state.modelTierSelection.providerId, 'local');
+    assert.equal(f.counts().writes, 1);
+    await f.coordinator.updateActiveModel('model-b', { providerId: 'local' }, connection);
+    assert.equal(f.persisted().llmProfiles.length, 2);
+});

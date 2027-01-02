@@ -11,7 +11,7 @@ function setup(initialModel = 'gpt-3.5-turbo') {
     const saves = [];
     const requests = [];
     const runtime = {
-        getStatus: () => ({ running: true }),
+        getStatus: () => ({ running: true, address: { address: '127.0.0.1', port: 8080 } }),
         dataStore: { listAccounts: async () => [
             { providerId: 'qwen', enabled: true, secretConfigured: true },
             { providerId: 'doubaochat', enabled: true, secretConfigured: true },
@@ -200,4 +200,54 @@ test('生图选择通过权威快照保存且不修改主聊天模型', async ()
     await assert.rejects(service.update({ purpose: 'image', providerId: 'qwen', model: 'seedream-4.5' }), /不匹配/);
     assert.equal(values.get('chat.imageSelection').model, 'qwen-image');
     assert.equal(identifyModel('aasc-glm-flash').tier, 'flash');
+});
+
+test('本地无需代理，切换网页时按运行中实例填写连接并拒绝过期登录', async () => {
+    let preference, runtime;
+    const active = { name: 'chat', model: 'default', mode: 'llm', temperature: 0.3 };
+    const local = { running: true, apiUrl: 'https://127.0.0.1:9443/v1', models: [{ id: 'local-a', images: false }] };
+    const service = createChatModelTierService({
+        config: { get: key => key === 'chat.modelTierSelection' ? preference : null },
+        getActiveProfile: () => active, getLocalGateway: () => local, getRuntime: () => runtime,
+        getLoginInstance: port => port === 8111 ? 'instance' : null,
+        saveActiveModel: async (model, next, connection) => {
+            preference = next;
+            Object.assign(active, { model }, connection);
+        }, broadcast() {}
+    });
+    assert.equal((await service.snapshot()).local.models.length, 1);
+    await assert.rejects(service.update({ providerId: 'local', model: 'invalid' }), /未就绪/);
+    await service.update({ providerId: 'local', model: 'local-a', apiUrl: 'https://ignored.invalid', apiKey: 'ignored' });
+    assert.equal(active.apiUrl, local.apiUrl);
+    assert.equal(active.apiKey, '');
+    assert.equal(active.protocol, 'openai-responses');
+    assert.equal(active.supportsImageUpload, false);
+    assert.equal(service.selection().providerId, 'local');
+    assert.equal(await service.resolveForChat(), null);
+    runtime = setup().runtime;
+    runtime.getStatus = () => ({ running: true, address: { address: '0.0.0.0', port: 8111 } });
+    runtime.providerRegistry.listProviders = async () => [{ id: 'qwen' }, { id: 'glm' }, { id: 'deepseek' }];
+    const snapshot = await service.snapshot();
+    assert.deepEqual(snapshot.loginProviders.map(p => p.id), ['qwen', 'glm']);
+    assert.equal(snapshot.loginInstanceId, 'instance');
+    await assert.rejects(service.update({ providerId: 'glm' }), /未登录/);
+    await assert.rejects(service.update({ providerId: 'qwen', loginInstanceId: 'stale' }), /已切换/);
+    await service.update({ providerId: 'qwen', loginInstanceId: 'instance' });
+    assert.equal(active.apiUrl, 'http://127.0.0.1:8111/v1');
+    assert.equal(active.temperature, 0.3);
+    assert.equal(active.supportsImageUpload, true);
+    assert.equal(active.supportsVideoUpload, false);
+    assert.equal((await service.resolveForChat()).model, 'aasc-qwen-flash');
+    local.running = false;
+    await assert.rejects(service.update({ providerId: 'local', model: 'local-a' }), /启动/);
+});
+
+test('读取账号期间代理停止，保留原有连接配置', async () => {
+    const { service, runtime, saves } = setup();
+    runtime.dataStore.listAccounts = async () => {
+        runtime.getStatus = () => ({ running: false });
+        return [{ providerId: 'qwen' }];
+    };
+    await assert.rejects(service.update({ providerId: 'qwen' }), /代理已变化/);
+    assert.equal(saves.length, 0);
 });

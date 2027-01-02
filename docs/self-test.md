@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## 聊天快选与外部登录（2027-01-02）
+
+用 chat-model-tier-service、chat-model-tier-browser、pi-optional-dependencies、chat-config-transport、chat2api 控制端测试检查网关就绪、监听地址、密钥隔离、实例变更与双端同步。运行 npm run test:chat2api-remote-login 和 npm run test:server-llm-control 验证登录回执、输入与本地服务。
+
 ## Chat2API 登录输入队列（2027-01-02）
 
 npm run test:chat2api-remote-login 覆盖连续 80 次滚动和 80 次移动、松开、键入后立即保存、失败取消、关闭清队及旧版客户端突发请求。
