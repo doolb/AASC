@@ -139,7 +139,8 @@ test('chatStream Responses 分流 think、控制端正文和按顺序播报的�
     const sentences = [];
     const sentencePhases = [];
     const completions = [];
-        const result = await llmService.chatStream('喂喂喂', {}, {
+        let closed = 0;
+        const result = await llmService.chatStream('喂喂喂', { onReasoningEnd: () => closed++ }, {
             onChunk: (delta, message, reasoning) => chunks.push({ delta, message, reasoning }),
             onSentence: (sentence, _message, _reasoning, _speech, phase) => {
                 sentences.push(sentence);
@@ -152,6 +153,7 @@ test('chatStream Responses 分流 think、控制端正文和按顺序播报的�
         assert.equal(result.message, '答案是四。');
         assert.equal(result.reasoning, '先检查条件。');
         assert.equal(result.speech, '先检查条件。答案是四。');
+        assert.equal(closed, 1);
         assert.deepEqual(sentences, ['先检查条件。', '答案是四。']);
         assert.deepEqual(sentencePhases, ['think', 'answer']);
         assert.deepEqual(completions, [{

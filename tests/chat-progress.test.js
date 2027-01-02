@@ -122,3 +122,24 @@ test('本地 Responses 经真实 HTTP 流与 SubAI 桥传递性能，朗读和�
     `;
     await promisify(execFile)(process.execPath, ['-e', source, directory], { cwd: path.resolve(__dirname, '..'), timeout: 15000 });
 });
+
+test('跨分片闭合思考后立即补发结束快照，正文和完成帧保留同一耗时', () => {
+    const { createReasoningPreview } = require('../src/apps/server/modules/chat/chat-reasoning-preview');
+    const { createThinkOutputFilter } = require('../src/external/llm/think-output-filter');
+    const filter = createThinkOutputFilter();
+    const frames = [];
+    let now = 100;
+    const preview = createReasoningPreview(frame => frames.push(frame), () => now);
+    for (const chunk of ['<think>第一行', '\n第二行</thi', 'nk>']) {
+        const result = filter.push(chunk);
+        if (result.reasoningDelta) preview.chunk('', result.message, result.reasoning);
+        if (filter.justClosed()) preview.end();
+        now += 500;
+    }
+    assert.equal(frames.length, 3);
+    assert.equal(frames[1].reasoningMs, undefined);
+    assert.equal(frames[2].message, '');
+    assert.equal(frames[2].reasoningMs, 1000);
+    preview.chunk('好', '好', frames[2].reasoning);
+    assert.deepEqual(preview.complete(), { reasoningMs: 1000 });
+});

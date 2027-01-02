@@ -116,3 +116,57 @@ test('控制端与显示端在正文外显示本地估速，终帧和控制端�
     });
     assert.deepEqual(await lines(), Array(2).fill('32 tok/s · 首字 250 ms · 输入 50 · 输出 16 tokens · 总耗时 0.75 s'));
 });
+
+test('两端思考尾部保持单行，展开不中断，闭合标签立即收起且正文不干扰再次展开', async t => {
+    const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844 });
+    await page.setContent('<div id="chatMessages"></div><div id="display"></div>');
+    for (const file of ['chat.css', 'display-chat.css', 'chat-reasoning-preview.css']) {
+        await page.addStyleTag({ path: path.join(root, 'css', file) });
+    }
+    for (const file of ['chat-reasoning-preview.js', 'chat-markdown.js', 'chat.js', 'display-chat.js', 'websocket.js']) {
+        await page.addScriptTag({ path: path.join(root, 'js', file) });
+    }
+    await page.evaluate(() => {
+        Chat.requestContextUsage = () => {};
+        Chat.session.mode = 'group';
+        Chat.isLoading = true;
+        Chat.activeRequestId = 'line';
+        Chat.showStreamingMessage('早');
+        DisplayChat.init({ root: document.getElementById('display'), send: () => true });
+        DisplayChat.handleServerMessage({ type: 'chatInput', requestId: 'line', mode: 'group', content: '早' });
+        window.sendPreview = extra => {
+            const event = { type: 'chatChunk', requestId: 'line', message: '', reasoning: window.reason, ...extra };
+            WebSocketManager.handleMessage(event);
+            DisplayChat.handleServerMessage(event);
+        };
+        window.reason = '起点\n' + '很长的内容'.repeat(120) + '<img id="injected">最新';
+        sendPreview();
+    });
+    assert.equal(await page.$eval('#streamingContent', node => node.hidden), true);
+    assert.deepEqual(await page.$$eval('.chat-reasoning-tail', nodes => nodes.map(n =>
+        n.textContent.endsWith('最新') && n.scrollLeft > 0 && n.offsetHeight < 25)), [true, true]);
+    await page.evaluate(() => {
+        document.querySelectorAll('.chat-reasoning summary').forEach(node => node.click());
+        window.reason += '追加';
+        sendPreview();
+    });
+    assert.equal(await page.$$eval('.chat-reasoning[open] > div', nodes =>
+        nodes.filter(n => n.textContent === window.reason).length), 2);
+    assert.equal(await page.$('#injected'), null);
+    await page.evaluate(() => sendPreview({ reasoningMs: 3200 }));
+    assert.deepEqual(await page.$$eval('.chat-reasoning:not([open]) summary', nodes => nodes.map(n => n.textContent)),
+        Array(2).fill('思考过程（3.2 秒）'));
+    await page.evaluate(() => {
+        document.querySelectorAll('.chat-reasoning summary').forEach(node => node.click());
+        sendPreview({ message: '早上好', reasoningMs: 3200 });
+    });
+    assert.equal(await page.$eval('#streamingContent', node => node.hidden), false);
+    assert.equal(await page.$$eval('.chat-reasoning[open]', nodes => nodes.length), 2);
+    await page.evaluate(() => sendPreview({ type: 'chatResponse', success: true, message: '早上好', reasoningMs: 3200,
+        history: [{ role: 'assistant', content: '早上好', reasoning: window.reason, reasoningMs: 3200 }] }));
+    assert.equal(await page.$eval('.chat-think-btn', node => node.dataset.reasoning === window.reason), true);
+    assert.equal(await page.$eval('.display-chat-answer', node => node.textContent), '早上好');
+});

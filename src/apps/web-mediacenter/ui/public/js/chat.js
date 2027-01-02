@@ -1299,8 +1299,8 @@ const Chat = {
             return `
                 <div class="chat-message ${roleClass}" data-index="${originalIndex}">
                     <div class="chat-message-header">${this.escapeHtml(name)}</div>
-                    <div class="chat-message-content ${this.mediaGeneration(item) ? 'chat-image-job' : ''}" data-image-status="${this.escapeHtml(this.mediaGeneration(item)?.status || '')}">${this.renderMessageImages(item.images,item.videos,item.attachments)}${this.mediaGeneration(item)?.status === 'pending' ? `<button type="button" data-cancel-image="${this.escapeHtml(item.id)}">取消生成</button>` : ''}${gameTrace}${ChatMarkdown.render(content)}</div>
                     ${thinkButton}
+                    <div class="chat-message-content ${this.mediaGeneration(item) ? 'chat-image-job' : ''}" data-image-status="${this.escapeHtml(this.mediaGeneration(item)?.status || '')}">${this.renderMessageImages(item.images,item.videos,item.attachments)}${this.mediaGeneration(item)?.status === 'pending' ? `<button type="button" data-cancel-image="${this.escapeHtml(item.id)}">取消生成</button>` : ''}${gameTrace}${ChatMarkdown.render(content)}</div>
                     <button class="chat-play-btn" onclick="Chat.playMessage(${originalIndex})" title="播放语音">🔊</button>
                     ${deleteButton}
                 </div>
@@ -1316,7 +1316,9 @@ const Chat = {
         // 用过滤后的行号关联历史消息，避免思考原文中的双引号截断 HTML 属性。
         // 在恢复流式节点前绑定，保留流式按钮已有的独立内容。
         for (const button of messagesContainer.querySelectorAll('button.chat-think-btn[data-think-row]')) {
-            button.dataset.reasoning = indexedHistory[button.dataset.thinkRow].item.reasoning;
+            const item = indexedHistory[button.dataset.thinkRow].item;
+            button.dataset.reasoning = item.reasoning;
+            if (window.ChatReasoningPreview) button.textContent = '▸ ' + window.ChatReasoningPreview.label(item.reasoningMs);
         }
         for (const button of messagesContainer.querySelectorAll('[data-cancel-image]')) {
             button.addEventListener('click', () => this.cancelImage(button.dataset.cancelImage));
@@ -1934,6 +1936,12 @@ const Chat = {
         if (streamingContent) {
             streamingContent.innerHTML = this.renderGameTrace(this.currentGameTrace)
                 + ChatMarkdown.render(data.message) + '<span class="chat-cursor">|</span>';
+            // 思考预览已显示时，隐藏空白的正文光标；正文或游戏提示到达后再显示。
+            streamingContent.hidden = Boolean(window.ChatReasoningPreview && this.currentStreamingReasoning
+                && !data.message && !this.currentGameTrace?.length);
+            window.ChatReasoningPreview?.render(streamingContent, this.currentStreamingReasoning, {
+                reasoningMs: data.reasoningMs, done: Boolean(data.message?.trim())
+            });
             window.ChatInferenceMetrics?.render(streamingContent, data.inferenceMetrics);
             
             const messagesContainer = document.getElementById('chatMessages');
@@ -1950,6 +1958,7 @@ const Chat = {
             summary: data.summary, sequence: data.sequence });
         const streamingContent = document.getElementById('streamingContent');
         if (streamingContent) {
+            streamingContent.hidden = false;
             streamingContent.innerHTML = this.renderGameTrace(this.currentGameTrace)
                 + ChatMarkdown.render(this.currentStreamingMessage || '') + '<span class="chat-cursor">|</span>';
         }
@@ -2014,6 +2023,10 @@ const Chat = {
         if (streamingContent) {
             streamingContent.innerHTML = this.renderGameTrace(this.currentGameTrace)
                 + ChatMarkdown.render(data.message || '');
+            streamingContent.hidden = false;
+            window.ChatReasoningPreview?.render(streamingContent, data.success && this.currentStreamingReasoning, {
+                reasoningMs: data.reasoningMs, done: true
+            });
             window.ChatInferenceMetrics?.render(streamingContent, data.success && data.inferenceMetrics);
             streamingContent.removeAttribute('id');
         }
@@ -2050,7 +2063,7 @@ const Chat = {
     updateStreamingThinkButton(reasoning) {
         const button = document.getElementById('streamingThinkBtn');
         if (!button) return;
-        if (!reasoning) {
+        if (!reasoning || window.ChatReasoningPreview) {
             button.style.display = 'none';
             return;
         }
@@ -2141,7 +2154,7 @@ const Chat = {
         let content, displayId, playOnControl, chatReplyContext;
         
         if (indexOrData && typeof indexOrData === 'object') {
-            content = indexOrData.speech || indexOrData.content;
+            content = indexOrData.reasoning ? indexOrData.content : indexOrData.speech || indexOrData.content;
             displayId = indexOrData.displayId;
             playOnControl = indexOrData.playOnControl;
             const roleName = indexOrData.roleName || (indexOrData.mode === 'temporary'
@@ -2163,7 +2176,7 @@ const Chat = {
             }
             const item = history[indexOrData];
             if (!item) return;
-            content = item.speech || item.content || item.assistant || item.user;
+            content = (!item.reasoning && item.speech) || item.content || item.assistant || item.user;
             displayId = window.currentDisplayId;
             playOnControl = this.session.playOnControl;
             chatReplyContext = this.getReplyTtsContext(item, { roleName, history, index: indexOrData });

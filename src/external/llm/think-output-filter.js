@@ -149,6 +149,7 @@ function createThinkOutputFilter() {
     let reasoning = '';
     let speech = '';
     let state = 'undecided';
+    let closed = false;
 
     const hasThinkTag = (value) => {
         THINK_TAG_PATTERN.lastIndex = 0;
@@ -196,7 +197,9 @@ function createThinkOutputFilter() {
     };
 
     return {
+        justClosed: () => closed,
         push(chunk) {
+            closed = false;
             if (!chunk) {
                 return attachSpeechSegments({
                     delta: '', message: answer,
@@ -204,7 +207,13 @@ function createThinkOutputFilter() {
                     speechDelta: '', speech
                 }, []);
             }
-            rawText += String(chunk);
+            // 完整结束标签可以跨分片；只在最后一个字符到达时通知一次。
+            const text = String(chunk);
+            if (text.includes('>')) {
+                const pendingTag = rawText.slice(rawText.lastIndexOf('>') + 1);
+                closed = /<\/think(?:ing)?\s*>/iu.test(pendingTag + text);
+            }
+            rawText += text;
             updateState();
             if (state === 'undecided') {
                 return attachSpeechSegments({

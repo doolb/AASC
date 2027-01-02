@@ -148,6 +148,7 @@ const AgentBackendClient = require('../modules/ai-roles/agent-backend-client');
 const { CodexRuntimeManager } = require('../modules/chat/codex-runtime-manager');
 const { PiRuntimeManager } = require('../modules/chat/pi-runtime-manager');
 const { PiProfileConfig } = require('../modules/chat/pi-profile-config');
+const { createReasoningPreview } = require('../modules/chat/chat-reasoning-preview');
 const { createChatModelTierService } = require('../modules/chat/chat-model-tier-service');
 const { createAgentTtsStream } = require('../modules/chat/agent-chat-tts');
 const { createTextMediaTtsService } = require('../modules/media/text-media-tts-service');
@@ -2483,6 +2484,7 @@ function appendTemporaryConversationMessage(message, conversationId) {
         ...(message.imageGeneration ? { imageGeneration: message.imageGeneration } : {}),
         ...(message.reasoning ? { reasoning: message.reasoning } : {}),
         ...(message.speech ? { speech: message.speech } : {}),
+        ...(Number.isFinite(message.reasoningMs) ? { reasoningMs: message.reasoningMs } : {}),
         ...(message.inferenceMetrics?.final ? { inferenceMetrics: message.inferenceMetrics } : {}),
         // 临时会话完成后会用本快照重绘控制端聊天，须保留已由 GM 校验的协议提示。
         ...(Array.isArray(message.gameTrace) && message.gameTrace.length
@@ -12388,6 +12390,11 @@ async function handleChatMessage(options) {
     const subAiChat = createSubAiChatBridge(chat, { injectPrompt, references: referenceImages,
         motionPrompt: !injectPrompt ? '' : motionTargets.map(id => motionCoordinator.prompt(id)).filter(Boolean).join("\n"),
         dispatch: (call, context) => imageTasks.dispatch(call, context) });
+    const preview = createReasoningPreview(snapshot => {
+        if (isTemporaryConversation && effectiveTemporaryConversationId !== temporaryConversation.id) return;
+        sendToControl({ type: 'chatChunk', requestId: effectiveRequestId, ...snapshot,
+            ...(inferenceMetrics ? { inferenceMetrics } : {}) });
+    });
     const streamReply = () => runGameAwareChat({ chat: subAiChat, gameService: gomokuGame,
         getAvailableGames: id => getDisplayCapabilities(id)?.games || [],
         displayId: displayId || voiceOriginDisplayId, content,
@@ -12396,6 +12403,7 @@ async function handleChatMessage(options) {
         options: {
         tierOverride,
         onInferenceMetrics,
+        onReasoningEnd: preview.end,
         signal: nativeImages.signal,
         onContextUsage: usage => {
             const payload = { type: 'chatContextUsage', requestId: effectiveRequestId, live: true,
@@ -12438,13 +12446,10 @@ async function handleChatMessage(options) {
                 sendToDisplay(preferredDisplayId, payload);
             }
         },
-        onChunk: (chunk, fullMessage, reasoning) => {
-            if (isTemporaryConversation && effectiveTemporaryConversationId !== temporaryConversation.id) return;
-            sendToControl({ type: 'chatChunk', requestId: effectiveRequestId, chunk, message: fullMessage, reasoning,
-                ...(inferenceMetrics ? { inferenceMetrics } : {}) });
-        },
+        onChunk: preview.chunk,
         onSentence: (sentence, _fullMessage, _fullReasoning, _fullSpeech, speechPhase = 'answer', subtitle = null) => {
             if (isTemporaryConversation && effectiveTemporaryConversationId !== temporaryConversation.id) return;
+            if (speechPhase === 'think') return;
             if (!tts || isPunctuationOnly(sentence)) return;
             if (isRepairModeTtsSuppressed() && !allowRepairModeTts) return;
             if (!isCurrentChatTtsGeneration(ttsToken, speechPhase)) return;
@@ -12540,6 +12545,9 @@ async function handleChatMessage(options) {
             pendingTtsDeliveryPromises.push(deliveryPromise);
         },
         onComplete: (fullMessage, history, reasoning, speech) => {
+            const timing = preview.complete();
+            // 旧模型的 speech 可能把推理和正文拼在一起，回放只保存已过滤的答案。
+            if (reasoning) speech = fullMessage;
             if (!nativeImages.isCurrent() || nativeImages.signal.aborted) {
                 nativeImages.fail('聊天已清空或取消');
                 return;
@@ -12552,6 +12560,7 @@ async function handleChatMessage(options) {
                     reasoning,
                     speech,
                     gameTrace,
+                    ...timing,
                     ...(inferenceMetrics?.final ? { inferenceMetrics } : {}),
                     mode: messageMode,
                     // 将本轮输入绑定到回复，历史回放不会借用另一轮或另一会话的最新输入。
@@ -12574,6 +12583,7 @@ async function handleChatMessage(options) {
                 message: fullMessage,
                 reasoning,
                 speech,
+                ...timing,
                 ...(inferenceMetrics?.final ? { inferenceMetrics } : {}),
                 history: isTemporaryConversation ? [] : chat.getHistory(),
                 temporaryConversation: isTemporaryConversation,

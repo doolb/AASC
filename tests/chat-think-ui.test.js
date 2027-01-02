@@ -102,7 +102,7 @@ test('控制端历史气泡只内联回答，并可在 Think 弹窗查看 reason
     assert.doesNotMatch(thinkModalBody.innerHTML, /<script>/u);
 });
 
-test('控制端历史消息回放使用无标签 speech，并兼容没有 speech 的旧记录', () => {
+test('控制端历史回放忽略混入思考的旧 speech，并兼容没有 speech 的旧记录', () => {
     const speech = '先检查一下。最终回答。';
     const { chat, sentMessages } = createChatHarness([{
         role: 'assistant',
@@ -117,5 +117,5 @@ test('控制端历史消息回放使用无标签 speech，并兼容没有 speech
     chat.history.push({ role: 'assistant', content: '旧消息。', mode: 'group' });
     chat.playMessage(1);
 
-    assert.deepEqual(sentMessages.map((message) => JSON.parse(message).text), [speech, '旧消息。']);
+    assert.deepEqual(sentMessages.map((message) => JSON.parse(message).text), ['最终回答。', '旧消息。']);
 });

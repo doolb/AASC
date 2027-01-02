@@ -3985,3 +3985,9 @@ test:chat-images -> 验证开关默认值、持久化、切换和双端同步
 test:chat-streaming -> 固定时钟验证估速和终值，模拟本地 HTTP Responses 流验证 usage、解码用时、语音文本与历史
 Chromium -> 发送 chatChunk、chatResponse 并重绘历史，比较双端性能行，断言正文无统计
 ```
+
+### 单行思考预览
+```text
+npm run test:chat-streaming -> 断言跨片闭合只补发一次、两端窄屏尾部可见、展开状态在持续更新时保留、结束自动关闭、正文与历史可读
+隔离 HOME 后 node --test tests/chat-think-ui.test.js tests/chat-think-filter.test.js -> 断言回放只读正文、标签解析和关闭事件正确
+```

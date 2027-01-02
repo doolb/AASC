@@ -425,8 +425,8 @@
         const thinkMatch = source.match(/<think>([\s\S]*?)<\/think>/iu);
         const thinkContent = String(reasoning || '').trim() || (thinkMatch ? thinkMatch[1] : '');
         const answer = thinkMatch ? source.replace(thinkMatch[0], '').trim() : source;
-        const thinkHtml = thinkContent
-            ? `<details class="display-chat-think" open><summary>思考</summary><div>${renderMarkdown(thinkContent)}</div></details>`
+        const thinkHtml = thinkContent && !window.ChatReasoningPreview
+            ? `<details class="display-chat-think"><summary>思考</summary><div>${renderMarkdown(thinkContent)}</div></details>`
             : '';
         return `${thinkHtml}<div class="display-chat-answer">${renderMarkdown(answer)}</div>`;
     }
@@ -462,7 +462,7 @@
     }
 
     function addPlaybackButton(item, message, fallbackContext) {
-        const raw = String(message.speech || message.content || message.assistant || '');
+        const raw = String((!message.reasoning && message.speech) || message.content || message.assistant || '');
         const text = raw.replace(/<think>[\s\S]*?<\/think>/giu, '').trim();
         if (!text || !item || item.querySelector('.display-chat-play-btn')) return;
         const button = document.createElement('button');
@@ -532,6 +532,10 @@
             body.appendChild(cancel);
         }
         item.appendChild(body);
+        if (role === 'assistant') {
+            const reasoning = options.reasoning || String(content || '').match(/<think>([\s\S]*?)<\/think>/iu)?.[1];
+            window.ChatReasoningPreview?.render(body, reasoning, { reasoningMs: options.reasoningMs, done: !options.streaming });
+        }
         window.ChatInferenceMetrics?.render(body, options.inferenceMetrics);
         if (role === 'assistant' && options.playback) addPlaybackButton(item, options.playback);
         state.refs.messages.appendChild(item);
@@ -556,6 +560,9 @@
         if (!item) return appendMessage('assistant', content, options);
         const body = item.querySelector('.display-chat-message-body');
         if (body) body.innerHTML = renderThinkAndAnswer(content, options.reasoning);
+        window.ChatReasoningPreview?.render(body, options.reasoning, {
+            reasoningMs: options.reasoningMs, done: !options.streaming || Boolean(content.trim())
+        });
         window.ChatInferenceMetrics?.render(body, options.inferenceMetrics);
         state.refs.messages.scrollTop = state.refs.messages.scrollHeight;
         return item;
@@ -575,7 +582,7 @@
             if (item.user !== undefined || item.assistant !== undefined) {
                 if (item.user) appendMessage('user', item.user);
                 if (item.assistant) {
-                    appendMessage('assistant', item.assistant, { reasoning: item.reasoning,
+                    appendMessage('assistant', item.assistant, { reasoning: item.reasoning, reasoningMs: item.reasoningMs,
                         playback: { ...item, chatReplyContext: getReplyPlaybackContext(item, history, index) } });
                 }
                 continue;
@@ -583,7 +590,7 @@
             if (item.role === 'user' || item.role === 'control') {
                 appendMessage('user', item.content || item.text || '', { images: item.images, videos: item.videos, attachments: item.attachments });
             } else if (item.role === 'assistant') {
-                appendMessage('assistant', item.content || item.text || '', { reasoning: item.reasoning,
+                appendMessage('assistant', item.content || item.text || '', { reasoning: item.reasoning, reasoningMs: item.reasoningMs,
                     inferenceMetrics: item.inferenceMetrics, gameTrace: item.gameTrace, images: item.images, videos:item.videos, videoGeneration:item.videoGeneration, imageGeneration: mediaGeneration(item), id: item.id,
                     playback: { ...item, content: item.content || item.text, chatReplyContext: getReplyPlaybackContext(item, history, index) } });
             }
@@ -1043,6 +1050,7 @@
             replaceStreamingMessage(requestId, content, {
                 author: state.session.roleTarget || state.session.privateTarget || state.assistantName,
                 inferenceMetrics: message.inferenceMetrics,
+                streaming: true, reasoningMs: message.reasoningMs,
                 reasoning: message.reasoning || message.message?.reasoning || ''
             });
             return true;
@@ -1073,10 +1081,12 @@
             const finished = replaceStreamingMessage(requestId, content, {
                 author: state.session.roleTarget || state.session.privateTarget || state.assistantName,
                 inferenceMetrics: message.inferenceMetrics,
+                reasoningMs: message.reasoningMs,
                 reasoning: responseMessage.reasoning || message.reasoning || ''
             });
             addPlaybackButton(finished, { ...(typeof responseMessage === 'object' ? responseMessage : {}),
-                content, speech: responseMessage.speech || message.speech }, finished?.ttsOrigin);
+                content, reasoning: responseMessage.reasoning || message.reasoning,
+                speech: responseMessage.speech || message.speech }, finished?.ttsOrigin);
             state.streaming.delete(requestId);
             if (Array.isArray(message.history)) {
                 state.history = filterHistoryForCurrentSession(message.history);

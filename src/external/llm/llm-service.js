@@ -1299,6 +1299,7 @@ function addMessage(message) {
         content: content,
         ...(reasoning ? { reasoning } : {}),
         ...(speech ? { speech } : {}),
+        ...(Number.isFinite(message.reasoningMs) ? { reasoningMs: message.reasoningMs } : {}),
         ...(message.inferenceMetrics?.final ? { inferenceMetrics: message.inferenceMetrics } : {}),
         ...(gameTrace.length ? { gameTrace } : {}),
         ...(Array.isArray(message.images) ? { images: message.images.map(image => ({ ...image })) } : {}),
@@ -1349,6 +1350,7 @@ function updateMessage(id, patch) {
     for (const key of ['reasoning', 'speech']) {
         if (typeof patch[key] === 'string') message[key] = patch[key].substring(0, MAX_MESSAGE_LENGTH);
     }
+    if (Number.isFinite(patch.reasoningMs)) message.reasoningMs = patch.reasoningMs;
     if (patch.inferenceMetrics?.final) message.inferenceMetrics = patch.inferenceMetrics;
     if (Array.isArray(patch.gameTrace)) message.gameTrace = patch.gameTrace.slice(0, 128);
     saveHistory([historyStore.getHistoryFileName(message)]);
@@ -1650,6 +1652,7 @@ function createChatStreamOutput(callbacks = {}) {
         },
         push(chunk) {
             publish(filter.push(chunk));
+            if (filter.justClosed()) callbacks.onReasoningEnd?.();
         },
         finish(finalText = null) {
             publish(filter.finish(finalText));
@@ -1930,7 +1933,7 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
         protocol: 'openai-responses', apiUrl: `http://aasc-chat2api/${tierOverride.providerId}` } : baseProfile;
     const transport = normalizeChatTransport(profile);
     if (transport.protocol === 'openai-responses') {
-        const output = createChatStreamOutput({ onChunk, onSentence });
+        const output = createChatStreamOutput({ onChunk, onSentence, onReasoningEnd: options.onReasoningEnd });
         try {
             const requestContext = await prepareChatRequest(userMessage, options, profile);
             const messages = requestContext.messages;
@@ -1960,6 +1963,7 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
                         try { callbacks.onStatus?.(status); } catch { /* 临时提示的接收异常不能中断聊天或触发生图/消息补发。 */ }
                     }
                 }
+                if (event?.type === 'response.reasoning_text.done') options.onReasoningEnd?.();
                 outputImages.pushEvent(event);
                 outputVideos.pushEvent(event);
                 if (event?.type === 'response.reasoning_text.delta' && typeof event.delta === 'string') {
@@ -2012,7 +2016,7 @@ async function chatStream(userMessage, options = {}, callbacks = {}) {
         }
     }
 
-    const output = createChatStreamOutput({ onChunk, onSentence });
+    const output = createChatStreamOutput({ onChunk, onSentence, onReasoningEnd: options.onReasoningEnd });
 
     try {
         const messages = (await prepareChatRequest(userMessage, options, profile)).messages;
