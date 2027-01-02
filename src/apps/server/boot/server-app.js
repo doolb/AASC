@@ -952,6 +952,14 @@ function playManualChatTts(data, ws, options) { return manualChatTts.play(data, 
 if (!ANDROID_NODE_POLICY.enabled) {
     tts.init(config.getTtsConfig());
 }
+const { WindowsTts, supportsWindowsTts } = require('../modules/tts/windows-tts');
+const windowsTts = supportsWindowsTts(process, ANDROID_NODE_POLICY.enabled)
+    ? new WindowsTts({ root: PROJECT_ROOT, changed: broadcastServerVoiceConfig }) : null;
+function syncWindowsTts() {
+    return windowsTts?.configure(isServerTtsEnabled(), config.getTtsConfig().serviceUrl);
+}
+// 热更新不等待模型下载。控制连接、日志及任务引擎完成同步初始化后再广播状态。
+if (windowsTts) setImmediate(syncWindowsTts);
 if (!ANDROID_NODE_POLICY.enabled && config.get('asr.serverEnabled', true) === true) {
     asr.init(config.get('asr', {}));
 }
@@ -1898,6 +1906,7 @@ async function startServer() {
                 serverExecutionError: 'Android APK 节点不支持需要创建子进程的服务端任务',
                 resolveTaskRoute: (task) => aascTaskRouter.resolve(task),
                 // tts.server 只切换通用 HTTP 客户端的运行时地址，不改变服务器 TTS 开关。
+                startWindowsTtsTask: windowsTts ? port => windowsTts.startTask(port) : null,
                 getTtsServiceUrl: () => tts.getConfig().serviceUrl,
                 setTtsServiceUrl: (serviceUrl) => tts.init({ serviceUrl }),
                 llmGatewayService,
@@ -4346,6 +4355,7 @@ app.post('/api/tts/config', (req, res) => {
         
         config.setTtsConfig(ttsConfig);
         tts.init(config.getTtsConfig());
+        syncWindowsTts();
         
         res.json({ status: 'success', message: 'TTS配置已更新' });
     } catch (err) {
@@ -4539,6 +4549,7 @@ function getServerVoiceConfig() {
     return {
         asrEnabled: isServerAsrEnabled(),
         ttsEnabled: isServerTtsEnabled(),
+        windowsTts: windowsTts?.status,
         asrDevice: config.get('asr.device', 'server'),
         ttsDevice: config.get('tts.device', 'server')
     };
@@ -4585,6 +4596,7 @@ app.post('/api/config/serverVoice', (req, res) => {
         if (isServerAsrEnabled()) asr.init(config.get('asr', {}));
         else asr.destroy();
         broadcastAsrOptions();
+        if (body.ttsEnabled !== undefined) syncWindowsTts();
         for (const message of changedDevices) broadcastToControls(message);
         broadcastServerVoiceConfig();
         displayClients.forEach((_, displayId) => {
@@ -7117,6 +7129,7 @@ async function shutdownManagedRuntimes(exitCode) {
         tui.destroy();
         await remoteLoginSessions.stop();
         await require('../modules/chat2api/chat2api-doubao-browser-port').stopDoubaoBrowserPorts();
+        await windowsTts?.configure(false);
         await chat.shutdown();
         await chatMediaGc.stop();
     } catch (error) {
@@ -7893,7 +7906,7 @@ async function generateTtsWithFallback(text, voice, speed, preferredDisplayId = 
     if (!isServerTtsEnabled()) {
         throw new Error('服务器 TTS 已关闭');
     }
-    return tts.generateTTS(ttsText, voice, speed, options.volume);
+    return tts.generateTTS(ttsText, voice, speed, options.volume, windowsTts?.resolveUrl());
 }
 
 // 显示端语音输入的播报统一遵循文本媒体的单目标动态路由；来源显示端优先，
@@ -9184,6 +9197,7 @@ wss.on('connection', (ws, req) => {
         ws.send(JSON.stringify(asrLongQueueSettings.snapshot()));
         ws.send(JSON.stringify(gpuInferenceConfig.collection()));
         ws.send(JSON.stringify(serverLlmConfig.snapshot()));
+        if (windowsTts) ws.send(JSON.stringify({ type: 'serverVoiceChanged', ...getServerVoiceConfig() }));
         ws.send(JSON.stringify(doubaoWebViewSettings.snapshot()));
         ws.send(JSON.stringify(remoteLoginSettings.snapshot()));
         ws.send(JSON.stringify(ttsProviderWs.snapshot()));

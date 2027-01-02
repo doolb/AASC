@@ -407,3 +407,9 @@ StreamingConv.run(value, control):
       buf_start = buf_start + work.shape[-1]
   返回 output
 ```
+
+```text
+Windows → CreateFileW 只读打开 → 检查普通磁盘文件和长度 → 以卷号、文件索引查找共享视图
+未命中 → CreateFileMappingW + MapViewOfFile 只读映射，关闭临时句柄，最后一个使用者 UnmapViewOfFile
+非 Windows → 维持 open/fstat/mmap 逻辑
+```

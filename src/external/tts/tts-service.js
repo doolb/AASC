@@ -48,9 +48,9 @@ function getConfig() {
 }
 
 // 上游响应只保存在内存；成功结束后才发布音频引用，半成品不进入缓存。
-function callExternalTTS(text, voice, speed) {
+function callExternalTTS(text, voice, speed, serviceUrl = ttsConfig.serviceUrl) {
     return new Promise((resolve, reject) => {
-        const urlObj = new URL(ttsConfig.serviceUrl);
+        const urlObj = new URL(serviceUrl);
         const isHttps = urlObj.protocol === 'https:';
         const httpModule = isHttps ? https : http;
         const postData = JSON.stringify({
@@ -135,7 +135,7 @@ function callExternalTTS(text, voice, speed) {
     });
 }
 
-async function generateTTS(text, voice, speed, volume = 100) {
+async function generateTTS(text, voice, speed, volume = 100, serviceUrl) {
     if (!text) {
         throw new Error('text 不能为空');
     }
@@ -147,7 +147,7 @@ async function generateTTS(text, voice, speed, volume = 100) {
 
         console.log(`[TTS] 生成: "${text}" | 语音: ${finalVoice} | 语速: ${finalSpeed} | 排队: ${pendingRequests - 1}`);
 
-        const buffer = await callExternalTTS(text, voice, speed);
+        const buffer = await callExternalTTS(text, voice, speed, serviceUrl);
         return audioCache.storeAudio(adjustWavVolume(buffer, volume));
     } finally {
         pendingRequests--;

@@ -55,8 +55,9 @@ test('服务端 ASR/TTS 关闭时不调用服务器引擎', () => {
     const ttsFunction = server.slice(ttsFunctionStart, ttsFunctionEnd);
 
     assert.match(initBlock, /config\.get\(['"]asr\.serverEnabled['"],\s*true\)/);
-    assert.match(asrEndpoint, /isServerAsrEnabled\(\)/);
-    assert.match(asrEndpoint, /服务器 ASR 已关闭/);
+    // 统一识别入口可路由到显示端，仅服务器执行器受开关约束。
+    assert.match(asrEndpoint, /asrExecutorRouter\.recognize/);
+    assert.match(server, /ready: \(\) => isServerAsrEnabled\(\) && asr\.isReady\(\)/);
     assert.match(ttsFunction, /isServerTtsEnabled\(\)/);
     assert.match(ttsFunction, /服务器 TTS 已关闭/);
 });

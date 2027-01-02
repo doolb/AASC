@@ -1,5 +1,9 @@
 # 自测功能文档
 
+## Windows 本机语音生成（2027-01-02）
+
+`node --test tests/windows-tts.test.js tests/server-voice-feature-toggle.test.js src/apps/server/modules/task-engine/task-manager.test.js` 10 项，`npm run test:tts-cpu` 18 项，`npm run test:chat-streaming` 69 项通过。覆盖固定摘要、坏文件、取消、重试、切换地址、旧任务和控制页重连。Windows 程序通过 Wine 合成实测，未连接用户的 Windows 设备。见 [操作说明](usage/tts-cpu.md)。
+
 ## 桌面模型自动准备（2027-01-01）
 
 `npm run test:server-llm-control` 11 项、`npm run test:gpu-inference` 30 项、`npm run test:chat-streaming` 69 项、`node --test tests/llm-model-download.test.js tests/llm-local-routing.test.js tests/task-route-llm-contract.test.js` 26 项均通过。覆盖模拟 Windows 启动、默认映射、损坏重试、取消、状态重连、路由及未启动网关。外网源站 HTTPS 实测空缓存安装与无网络复用。实际显卡验收见 [GPU 使用说明](usage/gpu-inference.md)。

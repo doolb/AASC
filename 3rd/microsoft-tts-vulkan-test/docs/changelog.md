@@ -1,5 +1,9 @@
 # 变更日志
 
+### Windows 原生程序
+
+- ✅ [2027-01-02] language_resources.hpp 支持 Windows 只读文件映射与卷号、文件索引共享。MinGW x64 编译通过，Wine 和 Linux 各通过 27,324 项数值校验并合成中文 WAV。
+
 ### 微软 TTS Vulkan 独立测试
 
 - ✅ [2026-12-13] 完成纯 C++17 文本前端阶段 4–5 全量收官：实现完整晓晓 plain/SSML 文本前端并与自研声学引擎融合为单一零依赖可执行文件 `aasc_tts_worker`（1.2 MiB），接入 `tts-cpu.js` 彻底消除 Node.js 文本前端常驻内存（总 RSS 564.6 → 212.2 MiB，-62.4%）。

@@ -49,3 +49,7 @@
 ## 流式卷积 O(N) 滑动窗口优化（2026-12-07）
 
 `streaming_ops.py` 中的 `StreamingConv` 早期使用 `_Sequence` 累积全部历史帧，每次分块均从第 0 帧重新执行全量 1D 卷积，导致长单段解码时间复杂度为 $O(N^2)$、内存占用 $O(N)$。将其升级为基于全局 padded 坐标的 $O(N)$ 精确滑动窗口缓存：仅保留下一输出窗口所需的尾部上下文（长度严格小于 `effective = (kernel - 1) * dilation + 1`），每次仅对新产出窗口对应的精确输入切片执行卷积，支持任意 `kernel`、`stride`、`dilation`、`pads`、`groups` 及极短（如 1 帧）分段，与全量卷积在 `numpy` 与 `onnxruntime` 双后端均保持数值等价。
+
+## Windows 原生服务
+
+Windows x64 语言包按卷序列号和文件索引复用只读视图，最后一个切片释放时解除映射。服务以资源目录作为工作目录，模型路径传递相对路径。保留 POSIX 的 mmap 行为。

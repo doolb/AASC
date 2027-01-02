@@ -281,6 +281,19 @@ module.exports = {
     actions: [{ id: 'widgetRefresh', label: '刷新' }]
   },
   async run(context) {
+    // Node min 的旧种子可能仍标记为 wine。Windows 由服务端管理原生 CPU 进程及地址，
+    // 无需写回任务参数，也不把临时监听地址保存到服务器配置中。
+    if (context.startWindowsTtsTask) {
+      const runtime = await context.startWindowsTtsTask(normalizePort(context.params?.port));
+      const refresh = () => {
+        const status = runtime.getStatus();
+        context.postWidgetUpdate?.(buildWidgetData(status));
+        return { success: true, data: status };
+      };
+      context.onWidgetAction?.('widgetRefresh', refresh);
+      refresh();
+      return { type: 'service', stop: runtime.stop };
+    }
     const previousUrl = typeof context.getTtsServiceUrl === 'function'
       ? context.getTtsServiceUrl()
       : undefined;

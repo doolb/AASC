@@ -1,0 +1,79 @@
+{
+  "version": "20270102-1",
+  "files": [
+    {
+      "name": "aasc_tts_worker.exe",
+      "size": 2075648,
+      "sha256": "d639a96935ac3c62b117d62eddeb12b9649bb7c3b292749e138a76b1203f1b5b"
+    },
+    {
+      "name": "tts-cpu.cjs",
+      "size": 18312,
+      "sha256": "5e5951b765b051af720927bb106f121d5d4834b51943ca43f159936c633e6056"
+    },
+    {
+      "name": "manifest.json",
+      "size": 128532,
+      "sha256": "bf390fb773f778c901c1b84f7fcfd67fd231111d57905ba495bbd856d440944d"
+    },
+    {
+      "name": "weights.bin",
+      "size": 5330800,
+      "sha256": "ab66c418934c64d2d4a6842d48131d3a7f3b8cdfaa0da53b281af6f563b6b2bc"
+    },
+    {
+      "name": "2052.INI",
+      "language": true,
+      "size": 1399,
+      "sha256": "a110f06a2bf4457e743b103ad60ae95c10271296851e04282583c41412b60687"
+    },
+    {
+      "name": "MSTTSLocZhCN.dat",
+      "language": true,
+      "size": 48889904,
+      "sha256": "6d93e1561dad178c44eba7219aaa648fb409d2da6a6556a6466e1036f0d61576"
+    },
+    {
+      "name": "MSTTSLocEnUS.dat",
+      "language": true,
+      "size": 23285312,
+      "sha256": "f4ca3b16a041174c5b7b6cce52b8948c1dd2d29886e7efb94e5fce8d2fdca05e"
+    },
+    {
+      "name": "ZhCN.address.dat",
+      "language": true,
+      "size": 57288,
+      "sha256": "3407daaea9a47ea941d5dc07ff1940a4f647c62e67438c3f16a221b35b9fad0b"
+    },
+    {
+      "name": "ZhCN.name.dat",
+      "language": true,
+      "size": 35024,
+      "sha256": "0493257482241047c89f86b23ea7230b65df4b2bc477ae34aa40a98949eb7389"
+    },
+    {
+      "name": "ZhCN.message.dat",
+      "language": true,
+      "size": 51600,
+      "sha256": "80fb9364e6fc925905a5b4b4aeacd510f4a9b6bc9b6a7a8b33e5cb84bc9a17ba"
+    },
+    {
+      "name": "ZhCN.mixlingual.dat",
+      "language": true,
+      "size": 10008,
+      "sha256": "bee3aaaa4a9d266af1c527aee0aaa5b453c9b68d594477bf119a139a03e8792c"
+    },
+    {
+      "name": "phones.txt",
+      "language": true,
+      "size": 1633,
+      "sha256": "fedc8f55f396a183e69d6a47f1af7ed1368c3ee10adbebff2542064f0292ef3b"
+    },
+    {
+      "name": "punc.txt",
+      "language": true,
+      "size": 207,
+      "sha256": "560272f2c8abf8a09b0c0f591fe3150822719fcba297d18bdd596253f13320f7"
+    }
+  ]
+}

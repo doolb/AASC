@@ -12,9 +12,18 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <filesystem>
+#else
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -80,11 +89,17 @@ inline std::array<uint8_t,16> resourceGuid(const std::string& text) {
 class LanguageResources {
     struct Entry { std::array<uint8_t,16> type, instance; size_t start, size; };
     struct Mapping {
-        void* address = MAP_FAILED;
+        void* address = nullptr;
         size_t size = 0;
-        dev_t device{}; ino_t inode{};
+        uint64_t device{}, inode{};
         std::vector<Entry> entries;
-        ~Mapping() { if (address!=MAP_FAILED) ::munmap(address,size); }
+        ~Mapping() {
+#ifdef _WIN32
+            if (address) ::UnmapViewOfFile(address);
+#else
+            if (address && address!=MAP_FAILED) ::munmap(address,size);
+#endif
+        }
     };
     std::shared_ptr<Mapping> mapping_;
     static void index(Mapping& map) {
@@ -117,6 +132,27 @@ class LanguageResources {
     }
 public:
     explicit LanguageResources(const std::string& path) {
+#ifdef _WIN32
+        // 仅允许读取磁盘上的普通文件。映射视图持有独立引用，文件和映射句柄均可提前释放。
+        struct Handle {
+            HANDLE value;
+            ~Handle() { if (value && value!=INVALID_HANDLE_VALUE) ::CloseHandle(value); }
+        };
+        Handle file{::CreateFileW(std::filesystem::u8path(path).c_str(),GENERIC_READ,FILE_SHARE_READ,
+                                nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        if(file.value==INVALID_HANDLE_VALUE) {
+            const auto code=::GetLastError();
+            if(code==ERROR_FILE_NOT_FOUND || code==ERROR_PATH_NOT_FOUND) return;
+            throw std::runtime_error("语言资源无法读取");
+        }
+        BY_HANDLE_FILE_INFORMATION meta{};
+        require(::GetFileType(file.value)==FILE_TYPE_DISK && ::GetFileInformationByHandle(file.value,&meta) &&
+                !(meta.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && meta.nFileSizeHigh==0 &&
+                meta.nFileSizeLow>=40 && meta.nFileSizeLow<=128*1024*1024,"语言资源文件无效");
+        const uint64_t device=meta.dwVolumeSerialNumber;
+        const uint64_t inode=(uint64_t(meta.nFileIndexHigh)<<32)|meta.nFileIndexLow;
+        const size_t size=meta.nFileSizeLow;
+#else
         const int descriptor=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
         if(descriptor<0) {
             if(errno==ENOENT) return;
@@ -126,23 +162,33 @@ public:
         struct stat info{};
         require(::fstat(descriptor,&info)==0 && S_ISREG(info.st_mode) && info.st_size>=40 &&
                 info.st_size<=128*1024*1024,"语言资源文件无效");
+        const uint64_t device=info.st_dev, inode=info.st_ino;
+        const size_t size=size_t(info.st_size);
+#endif
         // 按设备和 inode 共享，路径别名也不会建立第二份映射；弱引用不会永久占用地址空间。
         static std::mutex lock;
         static std::vector<std::weak_ptr<Mapping>> pool;
         std::lock_guard<std::mutex> guard(lock);
         for(auto it=pool.begin();it!=pool.end();) {
             if(auto current=it->lock()) {
-                if(current->device==info.st_dev && current->inode==info.st_ino) {
-                    require(current->size==size_t(info.st_size),"映射中的资源发生变更");
+                if(current->device==device && current->inode==inode) {
+                    require(current->size==size,"映射中的资源发生变更");
                     mapping_=std::move(current); return;
                 }
                 ++it;
             } else it=pool.erase(it);
         }
         auto current=std::make_shared<Mapping>();
-        current->size=size_t(info.st_size); current->device=info.st_dev; current->inode=info.st_ino;
+        current->size=size; current->device=device; current->inode=inode;
+#ifdef _WIN32
+        Handle mapping{::CreateFileMappingW(file.value,nullptr,PAGE_READONLY,0,0,nullptr)};
+        require(mapping.value!=nullptr,"语言资源映射失败");
+        current->address=::MapViewOfFile(mapping.value,FILE_MAP_READ,0,0,0);
+        require(current->address!=nullptr,"语言资源视图创建失败");
+#else
         current->address=::mmap(nullptr,current->size,PROT_READ,MAP_PRIVATE,descriptor,0);
         require(current->address!=MAP_FAILED,"语言资源 mmap 失败");
+#endif
         index(*current); mapping_=std::move(current); pool.push_back(mapping_);
     }
     ResourceSlice find(const std::string& typeGuid,const std::string& instanceGuid,

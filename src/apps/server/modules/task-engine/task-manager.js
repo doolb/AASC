@@ -32,6 +32,7 @@ class TaskManager extends EventEmitter {
     this._mediaProviderUnregisters = new Map();
     this._sendToDisplay = null;  // 由 setSendToDisplay() 注入
     this._generateTts = null;  // 由 server-app 注入统一的显示端优先 TTS 路由
+    this._startWindowsTtsTask = options.startWindowsTtsTask || null;
     this._getTtsServiceUrl = options.getTtsServiceUrl || null;
     this._setTtsServiceUrl = options.setTtsServiceUrl || null;
     this._llmGatewayService = options.llmGatewayService || null;
@@ -112,6 +113,7 @@ class TaskManager extends EventEmitter {
       broadcastToDisplays: this._broadcastToDisplays,
       chatService: extraContext.chatService || this._chatService,
       chat2apiRuntimeFactory: extraContext.chat2apiRuntimeFactory || this._chat2apiRuntimeFactory,
+      startWindowsTtsTask: this._startWindowsTtsTask,
       getTtsServiceUrl: extraContext.getTtsServiceUrl || this._getTtsServiceUrl,
       setTtsServiceUrl: extraContext.setTtsServiceUrl || this._setTtsServiceUrl,
       llmGatewayService: extraContext.llmGatewayService || this._llmGatewayService,
@@ -420,6 +422,7 @@ class TaskManager extends EventEmitter {
           taskName: task.taskName,
           taskIO: this.taskIO,
           generateTTS: this._generateTts,
+          startWindowsTtsTask: this._startWindowsTtsTask,
           getTtsServiceUrl: context.getTtsServiceUrl || this._getTtsServiceUrl, 
           setTtsServiceUrl: context.setTtsServiceUrl || this._setTtsServiceUrl, 
           llmGatewayService: context.llmGatewayService || this._llmGatewayService,
@@ -862,7 +865,8 @@ class TaskManager extends EventEmitter {
         this._widgetActions.set(instanceId, actionHandlers);
 
         const result = await builtinRegistry.run(task.builtinId, {
-          ...context, instanceId, taskName: task.taskName, taskIO: this.taskIO, 
+          ...context, instanceId, taskName: task.taskName, taskIO: this.taskIO,
+          startWindowsTtsTask: this._startWindowsTtsTask,
           chatService: context.chatService || this._chatService,
           llmGatewayService: context.llmGatewayService || this._llmGatewayService,
           llmHttpHandlers: context.llmHttpHandlers || this._llmHttpHandlers,

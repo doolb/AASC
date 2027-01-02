@@ -269,6 +269,18 @@
             return Math.round(Math.min(5000, Math.max(100, number)));
         },
 
+        describeWindowsTts(status) {
+            if (!status) return '';
+            const labels = { disabled: '已关闭本机语音生成', external: '使用自定义 TTS 服务',
+                loading: '正在加载晓晓语音模型', ready: '本机语音已就绪 · 晓晓 · Windows CPU' };
+            if (status.state === 'failed') return `本机语音失败 · ${status.error}。关闭再开启可重试`;
+            if (labels[status.state]) return labels[status.state];
+            const action = { checking: '校验语音资源', downloading: '下载语音资源', retrying: '等待重试' }[status.state];
+            const percent = status.totalBytes ? Math.floor(100 * status.completedBytes / status.totalBytes) : 0;
+            return [action, `${percent}%`, status.filename, status.attempt > 1 ? `第 ${status.attempt}/3 次` : '']
+                .filter(Boolean).join(' · ');
+        },
+
         applyServerVoiceConfig(data) {
             if (!data || data.status && data.status !== 'success') return;
             const asrEnabled = data.asrEnabled !== false;
@@ -277,6 +289,11 @@
             const ttsCheck = document.getElementById('serverTtsEnabledCheck');
             if (asrCheck) asrCheck.checked = asrEnabled;
             if (ttsCheck) ttsCheck.checked = ttsEnabled;
+            const status = document.getElementById('windowsTtsStatus');
+            if (status) {
+                status.hidden = !data.windowsTts;
+                status.textContent = this.describeWindowsTts(data.windowsTts);
+            }
             window.AsrDevice?.handleServerEnabledChanged(asrEnabled);
             window.TtsDevice?.handleServerEnabledChanged(ttsEnabled);
             if (data.asrDevice) window.AsrDevice?.handleDeviceChanged(data.asrDevice);
